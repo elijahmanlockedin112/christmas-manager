@@ -20,11 +20,11 @@ export function connect({ role = 'remote', pid = null, frames = false, onState, 
         ws.send(JSON.stringify({ type: 'act', id, name, args }));
       });
     },
-    send(msg) { if (alive) ws.send(JSON.stringify(msg)); },
+    send(msg) { if (alive && ws?.readyState === 1) ws.send(JSON.stringify(msg)); },
     setFrames(on) { frames = on; net.send({ type: 'frames', on }); },
     close() { closedByUs = true; ws?.close(); },
   };
-  function sync() { if (alive) ws.send(JSON.stringify({ type: 'ping', c: performance.now() })); }
+  function sync() { if (alive && ws?.readyState === 1) ws.send(JSON.stringify({ type: 'ping', c: performance.now() })); }
   function open() {
     const q = new URLSearchParams({ role });
     if (pid) q.set('pid', pid);

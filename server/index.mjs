@@ -670,7 +670,15 @@ const actions = {
   'game.turnReady'(a) { app.games.turnReady(a.round); return { ok: true }; },
   'game.photo'(a) { return { ok: true, photo: app.games.setPhoto(String(a.pid), a.photo) }; },
   'game.solo'(a) { config.settings.solo = !!a.on; saveConfig(); app.changed(); return { ok: true }; },
-  'game.teams'(a) { config.settings.teams = Math.max(2, Math.min(4, a.teams | 0)); saveConfig(); app.changed(); return { ok: true }; },
+  'game.teams'(a) {
+    const n = Math.max(2, Math.min(4, a.teams | 0));
+    config.settings.teams = n; saveConfig();
+    // deal everyone across the teams so picking "2 teams" really makes two teams (tap a name to swap after)
+    const ids = TEAMS.slice(0, n).map(t => t.id);
+    [...app.games.players.values()].forEach((p, i) => (p.team = ids[i % n]));
+    app.games.syncPlayers();
+    return { ok: true };
+  },
   'game.setTeam'(a) { const p = app.games.players.get(a.id); if (p && TEAMS.some(t => t.id === a.team)) { p.team = a.team; app.games.syncPlayers(); } return { ok: true }; },
 
   async 'alexa.text'(a) { await app.alexa.text(a.text); return { ok: true }; },

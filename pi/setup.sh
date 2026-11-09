@@ -297,6 +297,21 @@ else
     raspi-config nonint do_blanking 1 || true
   fi
   echo "Kiosk wired into $KIOSK_DONE (starts on next desktop login/reboot)"
+
+  # Sound only through the TV: switch the headphone jack off so audio can't get stuck there
+  # after the TV is turned off and on (HDMI unplugs and replugs).
+  WPC=0
+  for pair in "main.lua.d/51-north-pole-tv-audio.lua:wireplumber-tv-audio.lua" "wireplumber.conf.d/51-north-pole-tv-audio.conf:wireplumber-tv-audio.conf"; do
+    T="$APP_HOME/.config/wireplumber/${pair%%:*}"; S="$DST/pi/${pair##*:}"
+    if ! cmp -s "$S" "$T" 2>/dev/null; then
+      as_user "mkdir -p '$(dirname "$T")'"; cp "$S" "$T"; chown "$APP_USER:$APP_GROUP" "$T"; WPC=1
+    fi
+  done
+  if [ $WPC = 1 ]; then
+    U="$(id -u "$APP_USER")"
+    su "$APP_USER" -s /bin/sh -c "XDG_RUNTIME_DIR=/run/user/$U systemctl --user restart wireplumber" 2>/dev/null \
+      && echo "TV audio: headphone jack off, HDMI only" || echo "TV audio rule installed (applies on next login)"
+  fi
   as_user "sh '$DST/pi/icons.sh'" || warn "could not add desktop icons"
 fi
 

@@ -42,6 +42,11 @@ addEventListener('error', e => diag(`error ${e.message} @${(e.filename || '').sp
 addEventListener('unhandledrejection', e => diag(`rejection ${e.reason?.message || e.reason}`));
 document.addEventListener('focusin', e => { const t = e.target; if (t.matches?.('input,textarea,select')) diag(`focus #${t.id || t.type}`); });
 document.addEventListener('focusout', e => { const t = e.target; if (t.matches?.('input,textarea')) diag(`blur #${t.id || t.type} len=${(t.value || '').length} still-in-page=${document.contains(t)}`); });
+// On the iPad, replacing the field you're typing in closes the keyboard and drops the text
+// (Chrome hides this by refocusing). So panels holding a focused field wait, and catch up on blur.
+function isTyping() { const a = document.activeElement; return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search|number|email|url|password|tel)$/.test(a.type))); }
+function typingIn(el) { return isTyping() && !!el?.contains(document.activeElement); }
+document.addEventListener('focusout', () => setTimeout(() => { if (!isTyping() && S) render(); }, 250));
 
 // ---------------- tabs ----------------
 const TABS = [['lights', 'Lights', 'tree'], ['music', 'Music', 'music'], ['games', 'Games', 'games'], ['fun', 'Fun', 'gift'], ['tv', 'TV', 'tv'], ['setup', 'Setup', 'gear']];
@@ -263,7 +268,7 @@ function renderAlexa() {
   st.className = `status ${a.ready ? 'ok' : a.status === 'error' ? 'bad' : a.status === 'login' || a.voiceMonkey ? 'warn' : ''}`;
   const box = $('#alexaBox');
   const sig = JSON.stringify([a.status, a.device, a.devices?.length, a.nowPlaying, a.voiceMonkey, a.error]);
-  if (box.dataset.sig === sig) return;
+  if (box.dataset.sig === sig || typingIn(box)) return;
   box.dataset.sig = sig;
   if (!a.ready) {
     box.innerHTML = `<div class="box">
@@ -352,7 +357,7 @@ let DI = null; // the drawing games' iPad screens (web/lib/draw-ipad.js), made o
 const di = () => (DI ||= createDrawIpad({ ui, act, toast, face, facePick, esc, net, personOf, S: () => S, redo: () => renderGames(true) }));
 const GAME_NAMES = Object.fromEntries(GAMES.map(g => [g[0], g[1]]));
 const ANS = ['#d6312b', '#1f9a52', '#c98d16', '#3a7be0'];
-let lastGameSig = '';
+let lastGameSig = '', lastGameKey = '';
 ui.newTeam = null;
 ui.votes = {};
 ui.voteRound = '';
@@ -370,6 +375,11 @@ function rosterHtml() {
   // a real form: the iPad keyboard's Done/Go key submits it, and the Add button still works when iOS
   // closes the keyboard and shifts the page mid-tap
   const add = `<form class="addp" id="addForm" autocomplete="off"><input type="text" id="newName" placeholder="Add a player" maxlength="16" autocomplete="off" autocapitalize="words" enterkeyhint="done">${solo() ? '' : `<div class="addteams">${S.teams.map(t => `<button type="button" class="chip${(ui.newTeam || S.teams[0].id) === t.id ? ' on' : ''}" data-nt="${t.id}" title="${esc(t.name)}" style="background:${t.color};width:34px;height:34px"></button>`).join('')}</div>`}<button type="submit" class="btn light" id="addP">Add</button></form>`;
+  return add + `<div class="roster-rest">${rosterRestHtml()}</div>`;
+}
+// everything under the Add box: redrawn on its own while someone types a name
+function rosterRestHtml() {
+  const team = teamOf;
   const list = S.players.length
     ? `<div class="people mt">${S.players.map(p => `<div class="person${p.online ? '' : ' off'}">${p.local ? `<button class="snap" data-photo="${p.id}" aria-label="Take ${esc(p.name)}'s photo">${face(p, 64)}<i>${icon('scan')}</i></button>` : face(p, 64)}<div class="pname">${solo() ? esc(p.name) : `<button class="pteam" data-pid="${p.id}" title="Switch team"><i style="background:${team(p.team).color}"></i>${esc(p.name)}</button>`}</div>${p.local ? `<button class="px" data-del="${p.id}" aria-label="Remove ${esc(p.name)}">${icon('x')}</button>` : '<span class="tag">phone</span>'}</div>`).join('')}</div>
       <input type="file" id="photoIn" accept="image/*" capture="user" hidden>
@@ -377,14 +387,19 @@ function rosterHtml() {
     : '<p class="hint mt">Add everyone who is playing. They are remembered for next time.</p>';
   const teams = `<div class="btns mt"><button class="btn sm${solo() ? ' light' : ''}" data-solo="1">Everyone for themselves</button>${[2, 3, 4].map(n => `<button class="btn sm${!solo() && S.teams.length === n ? ' light' : ''}" data-teams="${n}">${n} teams</button>`).join('')}</div>`;
   const phones = `<label class="inline mt" style="gap:10px"><button class="switch${S.settings.phones ? ' on' : ''}" id="phonesSw"></button><span class="muted">Let people with phones play on their own phone too</span></label>${S.settings.phones ? `<div class="join mt"><img alt="Join code" src="/api/qr.svg?d=${encodeURIComponent(S.joinUrl)}"><div><div class="muted" style="font-size:13px">Phones on the home Wi-Fi join at</div><div class="url">${esc(S.joinUrl)}</div></div></div>` : ''}`;
-  return add + list + teams + phones;
+  return list + teams + phones;
 }
 function bindRoster(v) {
+  bindRosterAdd(v); bindRosterRest(v);
+}
+function bindRosterAdd(v) {
   const addNow = () => { const n = $('#newName').value.trim(); if (!n) { toast('Type a name first', true); return; } act('game.addPlayer', { name: n, team: ui.newTeam || S.teams[0].id }).then(() => { $('#newName').value = ''; $('#newName').focus(); }); };
   $('#addForm').onsubmit = e => { e.preventDefault(); addNow(); };
   // iOS: fire on touch-end too, in case the keyboard closing moves the button before the click lands
   $('#addP').addEventListener('touchend', e => { e.preventDefault(); addNow(); }, { passive: false });
   v.querySelectorAll('[data-nt]').forEach(b => (b.onclick = () => { ui.newTeam = b.dataset.nt; v.querySelectorAll('[data-nt]').forEach(x => x.classList.toggle('on', x === b)); }));
+}
+function bindRosterRest(v) {
   v.querySelectorAll('[data-teams]').forEach(b => (b.onclick = () => act('game.solo', { on: false }).then(() => act('game.teams', { teams: +b.dataset.teams }))));
   v.querySelectorAll('[data-solo]').forEach(b => (b.onclick = () => act('game.solo', { on: true })));
   // photos: the iPad's front camera opens straight away; we crop a square and shrink it before sending
@@ -486,9 +501,21 @@ function renderGames(force) {
   const g = S.game;
   const sig = JSON.stringify([g, S.players, S.teams, ui.secretWord, S.alexa?.ready, S.settings.phones, ui.votes, S.ornaments]);
   if (!force && sig === lastGameSig) return;
-  lastGameSig = sig;
-  if (g && DRAW.includes(g.kind) && di().live(g)) return; // never rebuild the panel under a pencil
   const v = $('[data-view=games]');
+  // typing in this panel: wait unless the game itself moved on (new round/phase)
+  const key = JSON.stringify([g?.kind, g?.phase, g?.round]);
+  if (typingIn(v) && key === lastGameKey) {
+    if (document.activeElement.id === 'newName') {
+      // adding players: the list below the box still updates, the box itself is left alone
+      v.querySelectorAll('.roster-rest').forEach(r => (r.innerHTML = rosterRestHtml()));
+      bindRosterRest(v);
+      v.querySelectorAll('[data-start]').forEach(b => (b.disabled = !S.players.length));
+      v.querySelectorAll('.sec-head .aside').forEach(a => /playing$/.test(a.textContent) && (a.textContent = `${S.players.length} playing`));
+    }
+    lastGameSig = ''; return;
+  }
+  lastGameSig = sig; lastGameKey = key;
+  if (g && DRAW.includes(g.kind) && di().live(g)) return; // never rebuild the panel under a pencil
   // typing in the workshop box: leave the whole panel alone (the box updates itself in place)
   if (!g && wsEl && v.contains(wsEl) && wsEl.contains(document.activeElement)) { lastGameSig = ''; return; }
   const typing = document.activeElement?.id === 'newName' ? $('#newName').value : null;
@@ -779,7 +806,7 @@ function renderFun() {
   $('#ssAside').textContent = ss ? `${ss.revealed.length} of ${ss.names.length} have looked` : 'Private draw, revealed on each phone';
   const box = $('#ssBox');
   const sig = JSON.stringify(ss);
-  if (box.dataset.sig === sig) return;
+  if (box.dataset.sig === sig || typingIn(box)) return;
   box.dataset.sig = sig;
   if (!ss) {
     box.innerHTML = `<label class="field"><span>Everyone in the exchange, one per line</span><textarea id="ssNames" placeholder="Mom&#10;Dad&#10;E&#10;Grandma"></textarea></label>
@@ -1074,7 +1101,7 @@ function renderAi() {
   const box = $('#aiSec'); if (!box || !S) return;
   const on = !!S.ai?.configured;
   const sig = JSON.stringify([on, S.players.map(p => p.name), ui.ml.i]);
-  if (box.dataset.sig === sig) { $('#aiBusy') && ($('#aiBusy').textContent = S.ai?.busy ? 'The elves are writing…' : ''); return; }
+  if (box.dataset.sig === sig || typingIn(box)) { $('#aiBusy') && ($('#aiBusy').textContent = S.ai?.busy ? 'The elves are writing…' : ''); return; }
   box.dataset.sig = sig;
   const who = `<option value="">Who is it for?</option>${S.players.map(p => `<option>${esc(p.name)}</option>`).join('')}<option value="__other">Someone else…</option>`;
   const step = ui.ml.i, done = step >= ML_PROMPTS.length;
