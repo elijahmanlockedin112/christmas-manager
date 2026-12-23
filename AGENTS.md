@@ -1,0 +1,17 @@
+# North Pole Control (christmas-manager)
+
+Family Christmas manager: Pi by the tree + TV runs `server/index.mjs`; iPad = control center (`web/app.js`), TV = `/tv` (`web/tv.js`), phones = `/play`.
+
+- Stack: Node 18+ ESM, zero build, no framework. Must stay Node 18 compatible (Pi's apt Node). Only deps: alexa-remote2, qrcode-generator.
+- One action layer: everything (iPad, HTTP `/api/act/<name>`, Alexa skill, Hue emulation) goes through `actions` in server/index.mjs. Add features there.
+- Lights: `shared/effects.mjs` effects are shared by server (real LEDs) and browser (thumbnails). Server streams frames to screens over WS (binary 0x01).
+- Carols: `shared/carols/*.json`, validated by `npm run carols`. `"hidden": true` hides a song. Only ship tunes checked against a real source: first-noel, o-come, away-in-a-manger, angels, wassailing, sugar-plum, trepak are hidden because their melodies were reconstructed from memory and are wrong in places.
+- Tests never touch `data/`: `npm run e2e` spawns its own server on 47935 with a temp data dir. `npm test` = unit tests.
+- Ports: 47925 app, 47926 LED UDP, 47927 Amazon login proxy, 80 Hue (Pi only), tailnet :8570.
+- Pi: Raspberry Pi 4, Bookworm, 192.168.254.86, user elijahman. `ssh northpole` works (key ~/.ssh/id_ed25519_northpole, passwordless sudo). Installed at /opt/christmas-manager by pi/setup.sh; boots straight into the full-screen TV (labwc autostart -> pi/kiosk.sh), desktop icons "North Pole TV" / "Close North Pole TV". The Pi is on Tailscale as north-pole (https://north-pole.taileb0bc0.ts.net/ via `tailscale serve --bg 47925`); PC :8570 still forwards to it as a backup. TV = TCL 55S423 Roku at 192.168.254.31, Wi-Fi control enabled. Deploy = tar (/c/ path in Git Bash) + scp to ~/christmas-manager + `sudo sh setup.sh`.
+- Family is in Georgia (Eastern time); Santa home city defaults to Atlanta.
+- Players: Elijah, Trinity, Bryson, Wesley, Crystal (pass-the-iPad roster, photos in data/players/). `settings.solo` (default on) = everyone for themselves; trivia then runs as a hot seat (one person per question, photo + Santa hat + timer on the TV). While a game runs the iPad is in game mode (no tree/tabs).
+- Real songs only (user, 2026-11-08): `settings.realSongsOnly` (default on) hides the synthesized carol shows; Name That Song plays iTunes 30 s previews on the TV when the Echo isn't connected (server/previews.mjs); "light show" by voice and Showtime start the radio instead.
+- iPad debugging: the iPad posts errors, failed actions and field focus/blur to /api/clientlog -> `ssh northpole "journalctl -u christmas-manager -f | grep ipad"`.
+- iPad text-field rules (both broke fields on the iPad only, Chrome hid them; `npm test` + `npm run typing` guard them): (1) never give a key handler an expression body (`onkeydown = e => e.key === 'Enter' && go()` returns false, which cancels the key so no letter types); use `{ if (...) go(); }`. (2) iPad Safari does not focus a button you tap, so the field stays focused; `typingIn()` guards would then hold back the render the tap asked for. A global capture click handler in app.js blurs the field when a button is tapped; keep it. The iPad logs per-field `keys= blocked= input=` counts to the Pi journal (`grep ipad`), so a dead field shows whether keys arrive, get cancelled, or never become text.
+- Pi TV (?kiosk=1) runs a light render mode so WebAudio isn't starved (measure dropouts by recording the HDMI sink with pw-record + a silence-gap counter).

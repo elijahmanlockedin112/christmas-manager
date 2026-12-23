@@ -161,6 +161,7 @@ test('custom name-that-song draws its hits from the custom list; normal games ar
   app.alexa = { ready: true, text: async () => { }, command: async () => ({}) };
   ws.startGame(customGame('name-that-song', items));
   games.next();
+  if (games.g.phase === 'turn') games.turnReady(games.g.round); // pass-the-iPad is a hot seat: the player taps ready first
   await new Promise(r => setTimeout(r, 20));
   assert.equal(games.g.source, 'alexa');
   assert.ok(games.g.choices.every(c => /^Custom Song/.test(c.title)));

@@ -215,6 +215,8 @@ export class Sound {
     else if (name === 'chime') arp([84], 0.2, 'bell', 0.6);
     else if (name === 'tick') this.pluck(out, 96, t, 0.55); // last seconds of a hot-seat timer
     else if (name === 'tock') this.pluck(out, 91, t, 0.5);
+    else if (name === 'lock') { this.kick(out, t, 0.45); arp([88, 91], 0.07, 'bell', 0.55); } // someone locked in an answer
+    else if (name === 'handoff') { this.sleigh(out, t, 0.35, 2); this.pluck(out, 84, t + 0.05, 0.35); } // the iPad changes hands
     setTimeout(() => out.disconnect(), 6000);
   }
 

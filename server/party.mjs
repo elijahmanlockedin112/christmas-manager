@@ -22,8 +22,6 @@ export const partyMethods = {
     const ids = [...this.players.keys()];
     const need = kind === 'mind-reader' ? 2 : 3;
     if (ids.length < need) throw new Error(`${PARTY_NAMES[kind]} needs at least ${need} players`);
-    this.used.party ||= {};
-    this.used.party[kind] = new Set();
     if (kind === 'mind-reader') {
       // everyone gets the spotlight the same number of times
       const laps = ids.length >= 4 ? 1 : 2;
@@ -34,12 +32,9 @@ export const partyMethods = {
     return { total: opts.rounds ? Math.min(opts.rounds, 20) : kind === 'caption-chaos' ? 4 : 8 };
   },
   partyPick(kind, list) {
-    const used = (this.used.party[kind] ||= new Set());
-    if (used.size >= list.length) used.clear();
-    let i, guard = 0;
-    do { i = Math.floor(Math.random() * list.length); } while (used.has(i) && guard++ < 300);
-    used.add(i);
-    return list[i];
+    // remembered across games and restarts (data/played.json); a custom Elf Workshop game keeps its own
+    const used = this.g?.opts?.custom ? ((this.customUsed ||= {})[`party:${kind}`] ||= new Set()) : this.played.of(`party:${kind}`, () => list);
+    return this.pickFresh(list, used);
   },
   pub(pid) {
     const p = this.publicPlayers().find(x => x.id === pid);
@@ -75,13 +70,14 @@ export const partyMethods = {
     this.secret = { votes: {} };
     this.g = { ...this.g, phase: 'vote', x: { prompt, voted: [] } };
     this.app.sfx('question');
-    this.after(150000, () => this.mlReveal());
+    if (!this.passing()) this.after(150000, () => this.mlReveal());
   },
   mlVote(pid, target) {
     const g = this.g;
     if (!g || g.kind !== 'most-likely' || g.phase !== 'vote' || !this.players.has(pid) || !this.players.has(target) || this.secret.votes[pid]) return;
     this.secret.votes[pid] = target;
-    this.g = { ...g, x: { ...g.x, voted: Object.keys(this.secret.votes) } };
+    this.g = { ...g, holder: null, x: { ...g.x, voted: Object.keys(this.secret.votes) } };
+    this.app.sfx('lock');
     if (Object.keys(this.secret.votes).length >= this.players.size) this.after(1000, () => this.mlReveal());
   },
   mlReveal() {
@@ -129,7 +125,8 @@ export const partyMethods = {
     const g = this.g;
     if (!g || g.kind !== 'mind-reader' || g.phase !== 'guess' || !this.players.has(pid) || pid === g.x.spot.id || this.secret.guesses[pid] || !['a', 'b'].includes(side)) return;
     this.secret.guesses[pid] = side;
-    this.g = { ...g, x: { ...g.x, guessed: Object.keys(this.secret.guesses) } };
+    this.g = { ...g, holder: null, x: { ...g.x, guessed: Object.keys(this.secret.guesses) } };
+    this.app.sfx('lock');
     const others = [...this.players.keys()].filter(id => id !== g.x.spot.id);
     if (others.every(id => this.secret.guesses[id])) this.after(1000, () => this.mrReveal());
   },
@@ -155,9 +152,11 @@ export const partyMethods = {
     const round = this.g.round;
     this.secret = { captions: {}, elf: null, round, entryAuthor: {}, votes: {} };
     const elfOn = !!this.app.ai?.configured && this.g.opts.elf !== false;
-    this.g = { ...this.g, phase: 'write', startsAt: Date.now(), endsAt: Date.now() + secs * 1000, x: { scene: sc.scene, ask: sc.ask, written: [], elf: elfOn } };
+    // passing one iPad: no clock (people need time to think and type); with phones it's a timed sprint
+    const pass = this.passing();
+    this.g = { ...this.g, phase: 'write', startsAt: Date.now(), endsAt: pass ? null : Date.now() + secs * 1000, x: { scene: sc.scene, ask: sc.ask, written: [], elf: elfOn } };
     this.app.sfx('question');
-    this.after(secs * 1000, () => this.capVoteStart());
+    if (!pass) this.after(secs * 1000, () => this.capVoteStart());
     if (elfOn) {
       // the elf writes while the family types. If it's late or fails, the round just goes without it.
       this.app.ai.captionElf({ scene: sc.scene, ask: sc.ask }).then(t => {
@@ -171,7 +170,8 @@ export const partyMethods = {
     const t = clean(text, 90);
     if (!t && !skip) return;
     if (t) this.secret.captions[pid] = t;
-    this.g = { ...g, x: { ...g.x, written: [...g.x.written, pid] } };
+    this.g = { ...g, holder: null, x: { ...g.x, written: [...g.x.written, pid] } };
+    this.app.sfx('lock');
     if (g.x.written.length + 1 >= this.players.size) this.after(900, () => this.capVoteStart());
   },
   capVoteStart() {
@@ -182,9 +182,10 @@ export const partyMethods = {
     if (raw.length < 2) { this.secret.entries = raw; this.g = { ...g, phase: 'vote', x: { ...g.x, entries: [], voted: [] } }; return this.capReveal(); }
     const entries = shuffle(raw).map((e, i) => ({ id: 'c' + i, ...e }));
     this.secret.entries = entries;
-    this.g = { ...g, phase: 'vote', startsAt: Date.now(), endsAt: Date.now() + 75000, x: { ...g.x, entries: entries.map(e => ({ id: e.id, text: e.text })), voted: [] } };
+    const pass = this.passing();
+    this.g = { ...g, phase: 'vote', startsAt: Date.now(), endsAt: pass ? null : Date.now() + 75000, x: { ...g.x, entries: entries.map(e => ({ id: e.id, text: e.text })), voted: [] } };
     this.app.sfx('chime');
-    this.after(75000, () => this.capReveal());
+    if (!pass) this.after(75000, () => this.capReveal());
   },
   capVote(pid, entryId) {
     const g = this.g;
@@ -192,7 +193,8 @@ export const partyMethods = {
     const e = (this.secret.entries || []).find(x => x.id === entryId);
     if (!e || e.author === pid) return; // no voting for yourself
     this.secret.votes[pid] = entryId;
-    this.g = { ...g, x: { ...g.x, voted: Object.keys(this.secret.votes) } };
+    this.g = { ...g, holder: null, x: { ...g.x, voted: Object.keys(this.secret.votes) } };
+    this.app.sfx('lock');
     if (Object.keys(this.secret.votes).length >= this.players.size) this.after(1000, () => this.capReveal());
   },
   capReveal() {

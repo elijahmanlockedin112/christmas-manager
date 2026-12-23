@@ -74,17 +74,27 @@ function saveConfig() {
 
 // ---------------- content ----------------
 const readJson = (p, fb) => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, p), 'utf8')); } catch (e) { log('content', p, e.message); return fb; } };
+// a pool plus its extra packs (content/<name>-2.json, -3 ...), with exact duplicates dropped
+const readPool = (name, fb) => {
+  const seen = new Set(), out = [];
+  for (let n = 1; n < 10; n++) {
+    const f = `content/${name}${n === 1 ? '' : '-' + n}.json`;
+    if (n > 1 && !fs.existsSync(path.join(ROOT, f))) continue;
+    for (const it of readJson(f, n === 1 ? fb : [])) { const k = JSON.stringify(it).toLowerCase(); if (!seen.has(k)) { seen.add(k); out.push(it); } }
+  }
+  return out;
+};
 const content = {
   jokes: [...readJson('content/jokes-1.json', []), ...readJson('content/jokes-2.json', [])],
-  trivia: [...readJson('content/trivia-1.json', []), ...readJson('content/trivia-2.json', [])],
+  trivia: [...readJson('content/trivia-1.json', []), ...readJson('content/trivia-2.json', []), ...(fs.existsSync(path.join(ROOT, 'content/trivia-3.json')) ? readJson('content/trivia-3.json', []) : [])],
   hits: readJson('content/hits.json', []),
-  pictionary: readJson('content/pictionary.json', []),
+  pictionary: readPool('pictionary', []),
   charades: readJson('content/charades.json', []),
-  wyr: readJson('content/would-you-rather.json', []),
-  mostLikely: readJson('content/most-likely.json', ['hide the last cookie']),
-  mindReader: readJson('content/mind-reader.json', [{ a: 'Hot cocoa', b: 'Apple cider' }]),
-  captions: readJson('content/captions.json', [{ scene: 'Santa is stuck in the chimney.', ask: 'What does he yell?' }]),
-  telephone: readJson('content/telephone.json', ['Santa stuck in a chimney']),
+  wyr: readPool('would-you-rather', []),
+  mostLikely: readPool('most-likely', ['hide the last cookie']),
+  mindReader: readPool('mind-reader', [{ a: 'Hot cocoa', b: 'Apple cider' }]),
+  captions: readPool('captions', [{ scene: 'Santa is stuck in the chimney.', ask: 'What does he yell?' }]),
+  telephone: readPool('telephone', ['Santa stuck in a chimney']),
   portraitCritic: readJson('content/portrait-critic.json', ['A bold study in lines. The artist is not sorry.']),
   elf: readJson('content/elf-names.json', { first: ['Jingle'], last: ['McSparkle'], jobs: ['Head of Bows'] }),
   nice: readJson('content/nice-list.json', { nice: ['Nice list confirmed.'], borderline: [] }),
@@ -667,6 +677,7 @@ const actions = {
   'game.pick'(a) { if (Number.isInteger(a.choice)) app.games.songJudge(String(a.pid), a.choice); return { ok: true }; },
   'game.award'(a) { app.games.award(String(a.pid)); return { ok: true }; },
   'game.drawReady'() { app.games.drawReady(); return { ok: true }; },
+  'game.holder'(a) { app.games.setHolder(a.pid ? String(a.pid) : null, a.mode); return { ok: true }; },
   'game.turnReady'(a) { app.games.turnReady(a.round); return { ok: true }; },
   'game.photo'(a) { return { ok: true, photo: app.games.setPhoto(String(a.pid), a.photo) }; },
   'game.solo'(a) { config.settings.solo = !!a.on; saveConfig(); app.changed(); return { ok: true }; },
@@ -821,10 +832,22 @@ export function isPublic(req) {
 const PUBLIC_OK = new Set(['/alexa/skill']);
 app.isPublic = isPublic;
 
+// Funnel makes the family's address reachable by anyone, so a device with Tailscale switched off lands on the
+// guard above. A browser gets a page that says what to do (and reloads itself once Tailscale is on) instead of
+// a bare "Private"; everything else (API calls, sockets, images) still gets the plain 403.
+function sendPrivate(req, res, p) {
+  const wantsPage = req.method === 'GET' && !p.startsWith('/api/') && /text\/html/.test(req.headers.accept || '');
+  let page = null;
+  if (wantsPage) { try { page = fs.readFileSync(path.join(ROOT, 'web', 'private.html')); } catch {} }
+  if (!page) { res.writeHead(403, { 'content-type': 'text/plain' }); res.end('Private'); return; }
+  res.writeHead(403, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(page);
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   let p; try { p = decodeURIComponent(url.pathname); } catch { res.writeHead(400); res.end('Bad URL'); return; }
-  if (isPublic(req) && !PUBLIC_OK.has(p)) { res.writeHead(403, { 'content-type': 'text/plain' }); res.end('Private'); return; }
+  if (isPublic(req) && !PUBLIC_OK.has(p)) return sendPrivate(req, res, p);
   if (p === '/api/whoami') return sendJson(res, { public: isPublic(req), via: req.headers['x-forwarded-for'] ? 'proxy' : 'direct', user: req.headers['tailscale-user-login'] ? 'tailnet member' : null });
   try {
     for (const r of app.routes) {

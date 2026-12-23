@@ -104,7 +104,7 @@ function render() {
       const got = g.correct?.some(c => c.name === mine.name);
       m.innerHTML = got ? `<div class="big-msg"><div class="p-title" style="color:#3fd17c">You got it!</div><p class="p-sub">Watch the others squirm.</p></div>` : `<div class="p-title" style="font-size:24px">What's being drawn?</div><p class="p-sub num" style="font-size:22px;letter-spacing:4px">${esc(g.mask)}</p><div class="inline" style="margin-top:auto"><input type="text" id="guess" placeholder="Your guess" autocomplete="off" autocapitalize="off"><button class="btn primary" id="send">Guess</button></div>`;
       const send = () => { const v = $('#guess').value.trim(); if (v) { net.send({ type: 'guess', text: v }); $('#guess').value = ''; } };
-      if ($('#send')) { $('#send').onclick = send; $('#guess').onkeydown = e => e.key === 'Enter' && send(); }
+      if ($('#send')) { $('#send').onclick = send; $('#guess').onkeydown = e => { if (e.key === 'Enter') send(); }; }
     } else m.innerHTML = `<div class="big-msg"><div class="p-sub">The word was</div><div class="p-title">${esc(g.word || '')}</div></div>`;
   }
 }

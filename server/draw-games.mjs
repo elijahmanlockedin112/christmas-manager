@@ -70,7 +70,8 @@ export const drawMethods = {
     const need = kind === 'ornaments' ? 1 : 3;
     if (ids.length < need) throw new Error(`${DRAW_NAMES[kind]} needs at least ${need} ${need === 1 ? 'player' : 'players'}`);
     this.drawings.clear();
-    this.used.draw = { critic: new Set(), tp: new Set(), count: 0 };
+    // telephone prompts are remembered across games and restarts (data/played.json); custom games keep their own
+    this.used.draw = { critic: new Set(), tp: opts.custom ? new Set() : this.played.of('telephone', () => this.pool('telephone')), count: 0 };
     if (kind === 'portraits') return { total: opts.rounds ? Math.max(1, Math.min(2, opts.rounds | 0)) : 1 };
     if (kind === 'telephone') return { total: ids.length };
     return { total: 1 };
@@ -296,12 +297,21 @@ export const drawMethods = {
     const i = g.x.idx + 1;
     if (i < s.entries.length) this.galleryFrame(i); else this.portraitVoteStart();
   },
+  // Voting passes the iPad around, so the clock must not cut anyone off: it starts at 50 s a person (2 min at least)
+  // and every vote that comes in pushes the deadline out to at least a minute from now.
+  voteClock(done) { const d = this.g?.endsAt - Date.now(); this.after(d, () => { const g = this.g; if (g?.phase === 'vote' && Date.now() >= g.endsAt - 300) done(); }); },
+  voteBump(g, voted, total, done) {
+    if (voted >= total) return g;
+    const endsAt = Math.max(g.endsAt || 0, Date.now() + 60000);
+    if (endsAt > (g.endsAt || 0)) { g = { ...g, endsAt }; this.g = g; this.voteClock(done); }
+    return g;
+  },
   portraitVoteStart() {
     const g = this.g, s = this.secret;
     if (s.entries.length < 2) return this.portraitReveal();
-    this.g = { ...g, phase: 'vote', startsAt: Date.now(), endsAt: Date.now() + 120000, x: { entries: g.x.entries, voted: [] } };
+    this.g = { ...g, phase: 'vote', startsAt: Date.now(), endsAt: Date.now() + Math.max(120000, 50000 * s.ids.length), x: { entries: g.x.entries, voted: [] } };
     this.app.sfx('chime');
-    this.after(120000, () => this.portraitReveal());
+    this.voteClock(() => this.portraitReveal());
   },
   portraitVote(pid, accurate, funny) {
     const g = this.g, s = this.secret;
@@ -311,7 +321,7 @@ export const drawMethods = {
     if (!a || !f) throw new Error('Pick one for each');
     if (a.artist === pid || f.artist === pid) throw new Error('You cannot vote for your own');
     s.votes[pid] = { accurate: a.n, funny: f.n };
-    this.g = { ...g, x: { ...g.x, voted: Object.keys(s.votes) } };
+    this.g = this.voteBump({ ...g, x: { ...g.x, voted: Object.keys(s.votes) } }, Object.keys(s.votes).length, s.ids.length, () => this.portraitReveal());
     if (Object.keys(s.votes).length >= s.ids.length) this.after(1000, () => this.portraitReveal());
   },
   portraitReveal() {
@@ -433,9 +443,9 @@ export const drawMethods = {
   tpVoteStart() {
     const g = this.g, s = this.secret;
     s.votes = {};
-    this.g = { ...g, phase: 'vote', startsAt: Date.now(), endsAt: Date.now() + 120000, x: { chains: g.x.chains, voted: [] } };
+    this.g = { ...g, phase: 'vote', startsAt: Date.now(), endsAt: Date.now() + Math.max(120000, 50000 * s.ids.length), x: { chains: g.x.chains, voted: [] } };
     this.app.sfx('chime');
-    this.after(120000, () => this.tpResult());
+    this.voteClock(() => this.tpResult());
   },
   tpVote(pid, moment) {
     const g = this.g, s = this.secret;
@@ -445,7 +455,7 @@ export const drawMethods = {
     if (!st) throw new Error('Pick a moment');
     if (st.by === pid) throw new Error('You cannot vote for your own');
     s.votes[pid] = String(moment);
-    this.g = { ...g, x: { ...g.x, voted: Object.keys(s.votes) } };
+    this.g = this.voteBump({ ...g, x: { ...g.x, voted: Object.keys(s.votes) } }, Object.keys(s.votes).length, s.ids.length, () => this.tpResult());
     if (Object.keys(s.votes).length >= s.ids.length) this.after(1000, () => this.tpResult());
   },
   tpResult() {

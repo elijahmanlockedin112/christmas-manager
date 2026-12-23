@@ -389,3 +389,109 @@ body.dd-on .host-top { display: none; } /* a pad on screen is the whole screen: 
 .ws-facts textarea { min-height: 96px; }
 .btn.warn { color: #ff8a80; border-color: #ff8a80; }
 #wsMade .row .t { white-space: normal; }
+
+/* ================= Game mode, built for the couch (2026-11-08) =================
+   The game uses the whole iPad: big targets, one obvious action per screen, pass-and-play hand-offs. */
+body.gamemode .view { max-width: none; padding: max(14px, env(safe-area-inset-top)) 22px 18px; }
+body.gamemode .host { border-radius: 18px; }
+body.gamemode .host-top { padding: 14px 18px; }
+body.gamemode .host-top h3 { font-size: 30px; line-height: 1.1; }
+body.gamemode .host-meta { font-size: 15px; }
+body.gamemode #hostBtns { gap: 10px; }
+body.gamemode #hostBtns .btn { height: 58px; padding: 0 22px; font-size: 18px; border-radius: 14px; }
+body.gamemode #hostBtns .btn.primary { padding: 0 34px; font-size: 20px; min-width: 170px; }
+#hostBtns .btn.armed { background: var(--red); border-color: var(--red); color: #fff; font-weight: 700; }
+body.gamemode .host-body { padding: 18px 20px 20px; }
+body.gamemode .host-q { font-size: 30px; }
+body.gamemode .host-q.big { font-size: 36px; line-height: 1.15; }
+body.gamemode .plead { font-size: 15px; }
+
+/* hand-off: whose turn it is, huge, with one giant button */
+.handoff { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; padding: 8px 0; }
+.ho-q { font-family: var(--serif); font-size: 26px; line-height: 1.2; color: var(--muted); max-width: 780px; margin-bottom: 14px; }
+.ho-face .face { box-shadow: 0 0 0 5px var(--c), 0 0 0 11px rgba(255, 255, 255, 0.06); animation: ho-pop .5s cubic-bezier(.2, 1.4, .4, 1); }
+.ho-pass { font-size: 18px; letter-spacing: .1em; text-transform: uppercase; color: var(--gold); font-weight: 700; margin-top: 14px; }
+.ho-name { font-family: var(--serif); font-size: 64px; font-weight: 800; letter-spacing: -0.03em; line-height: 1; }
+.ho-go { margin-top: 20px; width: min(100%, 620px); min-height: 110px; border-radius: 26px; background: var(--c); color: #fff; font-family: var(--serif); font-size: 30px; font-weight: 800; letter-spacing: -0.01em; padding: 10px 24px; box-shadow: inset 0 -8px 0 rgba(0, 0, 0, 0.25); transition: transform .08s; touch-action: manipulation; }
+.ho-go:active { transform: scale(.97); box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.25); }
+.ho-alt { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: 22px; }
+.ho-alt > span { color: var(--muted); font-size: 15px; margin-right: 4px; }
+.ho-alt-p { display: flex; align-items: center; gap: 10px; height: 68px; padding: 0 18px 0 8px; border-radius: 34px; background: var(--panel); border: 1px solid var(--line2); color: var(--text); font-weight: 600; font-size: 17px; }
+.ho-count { color: var(--muted); font-size: 15px; margin-top: 14px; }
+@keyframes ho-pop { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* two giant choices (Would You Rather, Mind Reader) */
+.duel { flex: 1; display: grid; grid-template-columns: 1fr auto 1fr; gap: 14px; align-items: stretch; margin-top: 14px; min-height: 300px; }
+.duel-opt { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 14px; padding: 26px 28px; border-radius: 26px; color: #fff; text-align: left; font-family: var(--serif); font-size: 32px; font-weight: 700; line-height: 1.15; letter-spacing: -0.01em; box-shadow: inset 0 -8px 0 rgba(0, 0, 0, 0.22); transition: transform .08s; touch-action: manipulation; }
+.duel-opt.a { background: #c62a24; } .duel-opt.b { background: #1b8a4a; }
+.duel-opt:active { transform: scale(.97); }
+.duel-opt b { font-size: 22px; width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, 0.22); }
+.duel-opt em { font-style: normal; font-family: inherit; font-size: 17px; font-weight: 600; opacity: .9; }
+.duel-or { align-self: center; font-family: var(--serif); font-style: italic; font-size: 24px; color: var(--muted); }
+.duel.res { min-height: 0; margin-bottom: 14px; grid-template-columns: 1fr 1fr; }
+.duel.res .duel-opt { opacity: .45; box-shadow: none; }
+.duel.res .duel-opt.win { opacity: 1; }
+
+/* everyone's in */
+.allin { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30px 0; }
+.allin-t { font-family: var(--serif); font-size: 46px; font-weight: 800; letter-spacing: -0.02em; color: var(--gold); }
+.allin-s { font-size: 20px; color: var(--muted); margin-top: 6px; }
+
+/* "Locked in" stamp */
+.lockflash { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: rgba(8, 14, 11, 0.55); pointer-events: none; animation: lf-bg 1.3s ease forwards; }
+.lockflash > div { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 30px 46px; border-radius: 28px; background: var(--c); color: #fff; animation: lf-pop 1.3s cubic-bezier(.2, 1.4, .4, 1) forwards; }
+.lockflash .ic { width: 64px; height: 64px; }
+.lockflash b { font-family: var(--serif); font-size: 44px; font-weight: 800; }
+.lockflash span { font-size: 18px; opacity: .9; }
+@keyframes lf-pop { 0% { transform: scale(.5); opacity: 0; } 18% { transform: scale(1.04); opacity: 1; } 80% { transform: none; opacity: 1; } 100% { transform: scale(.96); opacity: 0; } }
+@keyframes lf-bg { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+
+/* party choices, bigger */
+body.gamemode .voting-as { padding: 10px 14px; margin-bottom: 14px; }
+body.gamemode .voting-as .btn { height: 52px; font-size: 16px; }
+.pgrid.big { flex: 1; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-content: center; gap: 14px; margin: 14px 0; }
+.pgrid.big .pface { min-height: 200px; font-size: 20px; border-radius: 22px; }
+.caps.big { flex: 1; }
+body.gamemode .capbtn { min-height: 84px; font-size: 25px; padding: 16px 22px; border-radius: 18px; }
+body.gamemode .cap-input { font-size: 28px; min-height: 130px; border-radius: 16px; }
+.cap-go { display: flex; gap: 12px; margin-top: 14px; }
+.cap-go .btn { height: 76px; font-size: 22px; border-radius: 18px; }
+.cap-go .btn.primary { flex: 1; }
+
+/* trivia / song answers fill the screen */
+body.gamemode .bigans { flex: 1; grid-auto-rows: 1fr; min-height: 300px; gap: 14px; }
+body.gamemode .bans { min-height: 120px; font-size: 26px; border-radius: 22px; padding: 18px 22px; box-shadow: inset 0 -7px 0 rgba(0, 0, 0, 0.22); }
+body.gamemode .bans b { font-size: 36px; }
+body.gamemode .bans small { font-size: 17px; }
+body.gamemode .turn { flex: 1; display: flex; flex-direction: column; }
+body.gamemode .turn-name { font-size: 36px; }
+body.gamemode .buzzers { flex: 1; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); grid-auto-rows: minmax(150px, 1fr); gap: 14px; }
+body.gamemode .buzzer { flex-direction: column; gap: 10px; }
+body.gamemode .buzzer { font-size: 34px; border-radius: 26px; box-shadow: inset 0 -9px 0 rgba(0, 0, 0, 0.25); }
+body.gamemode .seat-name { font-size: 40px; }
+body.gamemode .seat-go { height: 100px; font-size: 26px; border-radius: 24px; padding: 0 40px; }
+body.gamemode .answer-line { font-size: 34px; }
+body.gamemode .scoreline { font-size: 18px; }
+
+/* roster: bigger controls everywhere (lobby and the Games tab) */
+.addp input { height: 56px; font-size: 18px; }
+.addp .btn { height: 56px; padding: 0 26px; font-size: 17px; }
+.person .px { width: 40px; height: 40px; top: -8px; right: 2px; }
+.person .px .ic { width: 16px; height: 16px; }
+.roster-rest .btns .btn.sm { height: 52px; padding: 0 20px; font-size: 16px; border-radius: 12px; }
+.roster-rest .switch { width: 60px; height: 36px; border-radius: 18px; }
+.roster-rest .switch::after { width: 28px; height: 28px; top: 4px; left: 4px; }
+.roster-rest .switch.on::after { transform: translateX(24px); }
+.pteam { padding: 8px 10px; margin: -8px -10px; border-radius: 10px; }
+body.gamemode .view.on > .sec:first-child:has(.host.fit) { flex: none; }
+body.gamemode .host.fit { flex: none; }
+body.gamemode .buzzer .face { box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.9); }
+.lobby-how { font-family: var(--serif); font-size: 26px; line-height: 1.25; margin-bottom: 10px; max-width: 820px; }
+.person .px { right: -2px; }
+
+@media (max-width: 760px) {
+  .duel { grid-template-columns: 1fr; grid-template-rows: 1fr auto 1fr; }
+  .duel-opt { font-size: 24px; padding: 18px; }
+  .ho-name { font-size: 46px; }
+  .ho-go { min-height: 88px; font-size: 24px; }
+}

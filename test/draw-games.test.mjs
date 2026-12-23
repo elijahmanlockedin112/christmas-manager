@@ -239,6 +239,20 @@ test('portraits: one AI call per portrait with the drawing; its line shows and i
   r.done();
 });
 
+test('portraits: the voting clock gives every person time and each vote pushes it out, so nobody is cut off', async () => {
+  const r = await portraitRound(null);
+  r.games.portraitVoteStart();
+  const start = r.g().endsAt - Date.now();
+  assert.ok(start >= 50000 * r.ids.length - 1000, `only ${start} ms for ${r.ids.length} voters`);
+  r.g().endsAt = Date.now() + 5000;                    // pretend the clock is nearly out
+  const entries = r.games.secret.entries;
+  const pick = entries.find(e => e.artist !== r.ids[0]);
+  r.games.portraitVote(r.ids[0], pick.n, pick.n);      // one vote in, others still to go
+  assert.ok(r.g().endsAt - Date.now() >= 59000, 'a vote should give everyone else a fresh minute');
+  r.games.portraitReveal();
+  r.done();
+});
+
 test('portraits: voting cannot be for your own, winners score, then the podium works', async () => {
   const r = await portraitRound(null);
   const entries = r.games.secret.entries;

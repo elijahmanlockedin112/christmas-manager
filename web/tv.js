@@ -620,6 +620,13 @@ const PARTY_TITLE = { 'most-likely': 'Most Likely To', 'mind-reader': 'Mind Read
 const CHK = `<svg class="chk" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#3fd17c"/><path d="M6.5 12.5l3.6 3.6 7.4-8" stroke="#0b1510" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const ELF = { id: 'elf', name: 'The Elf', color: '#1f9a52' };
 const who = id => (id === 'elf' ? ELF : person(id)) || { id, name: '?', color: '#888' };
+// pass and play: who has the iPad right now, big in the corner ("Trinity is choosing…" / "Bryson, grab the iPad")
+function holderBanner(g) {
+  const h = g.holder;
+  if (!h || h.key !== `${g.round}:${g.phase}`) return '';
+  const p = person(h.id) || h;
+  return `<div class="holder ${h.mode}">${avatar(p, { hat: true, cls: 'md' })}<div><b style="color:${p.color}">${esc(p.name)}</b><span>${h.mode === 'pass' ? 'grab the iPad!' : 'is choosing in secret…'}</span></div></div>`;
+}
 function partyView(g, prevPhase, { timer, teamsLine }) {
   const x = g.x || {}, foot = (left = '') => `<div class="g-foot"><span>${left}</span>${teamsLine}</div>`;
   const nPlayers = S.players.length;
@@ -700,8 +707,12 @@ scene('game', {
       return;
     }
     if (this.drawActive) { drawTv.reset(); this.drawActive = false; this.key = ''; }
-    const key = JSON.stringify([g.kind, g.phase, g.round, g.q, g.a, g.buzz, g.answer, g.word, g.result, g.winner, S.players.map(p => p.id + p.photo + p.score), S.teams.length, g.kind === 'pictionary' ? 0 : g.answered?.length, g.votesIn, g.guesses?.length, g.correct?.length, g.turn?.pid, g.picked, g.x]);
+    const key = JSON.stringify([g.kind, g.phase, g.round, g.q, g.a, g.buzz, g.answer, g.word, g.result, g.winner, S.players.map(p => p.id + p.photo + p.score), S.teams.length, g.kind === 'pictionary' ? 0 : g.answered?.length, g.votesIn, g.voted, g.guesses?.length, g.correct?.length, g.turn?.pid, g.picked, g.x, g.holder]);
     if (key === this.key) return;
+    // the iPad changed hands: a little sleigh-bell swish
+    const hk = g.holder ? `${g.holder.key}:${g.holder.id}:${g.holder.mode}` : '';
+    if (hk && hk !== this.holderKey) sound.sfx('handoff');
+    this.holderKey = hk;
     const prevPhase = this.phase;
     this.key = key; this.phase = g.phase;
     const names = { trivia: 'Trivia Showdown', 'name-that-song': 'Name That Song', 'would-you-rather': 'Would You Rather', pictionary: 'Pictionary', ...PARTY_TITLE, ornaments: 'Ornament Workshop', portraits: 'Portrait Studio', telephone: 'Sketch Telephone' };
@@ -724,7 +735,7 @@ scene('game', {
       return;
     }
     if (PARTY_TV.includes(g.kind)) {
-      el.innerHTML = top + partyView(g, prevPhase, { timer, teamsLine });
+      el.innerHTML = top + partyView(g, prevPhase, { timer, teamsLine }) + holderBanner(g);
       if (g.phase === 'reveal' && prevPhase !== 'reveal') {
         const x = g.x, hit = g.kind === 'most-likely' ? x.winners?.[0] : g.kind === 'mind-reader' ? (x.right?.length ? x.spot.id : null) : (x.winners?.[0] && x.entries.find(e => e.id === x.winners[0])?.author);
         if (hit && hit !== 'elf') confetti([who(hit).color || '#e8b23f', '#f6eedc', '#e8b23f'], 110);
@@ -746,6 +757,16 @@ scene('game', {
       el.innerHTML = top + `<div class="hotseat"><div class="who ${mood}">${avatar(p, { hat: true, cls: 'xl', ring: !rev })}<b style="color:${p.color}">${esc(p.name)}</b>${verdict}</div><div class="qa"><div class="muted" style="font-size:2.4vh;margin-bottom:1.4vh">${esc(g.category || '')}</div><div class="g-q">${esc(g.q || '')}</div>${rev && g.fact ? `<div class="fact">${esc(g.fact)}</div>` : ''}<div class="g-choices">${(g.choices || []).map((c, i) => `<div class="g-choice${rev ? (i === g.answer ? ' right' : i === g.picked ? ' wrong' : ' dim') : i === g.picked ? ' picked' : ''}"><i style="background:${LC[i]}">${L[i]}</i>${esc(c)}</div>`).join('')}</div></div></div><div class="g-foot"><span></span>${teamsLine}</div>`;
       if (!rev) { const r = $('#gRing'); if (r) { r.dataset.ends = g.endsAt; r.dataset.dur = g.endsAt - g.startsAt; } }
       if (rev && right && prevPhase !== 'reveal') confetti([p.color, '#f6eedc', '#e8b23f'], 90);
+      return;
+    }
+    if (g.kind === 'name-that-song' && g.hotSeat && g.turn && g.phase !== 'reveal') {
+      // hot seat Name That Song: one person, one song, picked on the iPad
+      const p = person(g.turn.pid) || g.turn;
+      if (g.phase === 'turn') {
+        el.innerHTML = top + `<div class="upnext"><div class="pop">${avatar(p, { hat: true, cls: 'xl' })}</div><div><div class="muted" style="font-size:3vh">Song ${g.round} of ${g.total}</div><h1>${esc(p.name)}, you're up!</h1><div style="font-size:3.4vh">Grab the iPad and tap <b>I'm ready</b>.</div></div></div>`;
+        return;
+      }
+      el.innerHTML = top + `<div class="nts"><div class="record"></div><div><div class="muted" style="font-size:3vh">${esc(p.name)}'s song</div><div class="buzzed" style="color:${p.color}">Name that song</div><div style="font-size:4vh;margin-top:2vh;color:var(--muted)">${g.source === 'alexa' ? 'Listen to Alexa.' : 'Listen…'} ${esc(p.name)}, pick the title on the iPad.</div>${timer(g.endsAt)}</div></div>`;
       return;
     }
     if (g.phase === 'lobby') {
@@ -772,7 +793,11 @@ scene('game', {
     } else if (g.kind === 'would-you-rather') {
       const r = g.result;
       el.innerHTML = `<div class="wyr"><div class="a"><div class="bar" style="height:${r ? r.share * 100 : 0}%"></div><div class="k">Would you rather…</div><div class="opt">${esc(g.a)}</div>${r ? `<div class="pct">${Math.round(r.share * 100)}%</div><div class="names">${r.a.map(esc).join(', ')}</div>` : ''}</div><div class="b"><div class="bar" style="height:${r ? (1 - r.share) * 100 : 0}%"></div><div class="k">&nbsp;</div><div class="opt">${esc(g.b)}</div>${r ? `<div class="pct">${Math.round((1 - r.share) * 100)}%</div><div class="names">${r.b.map(esc).join(', ')}</div>` : ''}</div><div class="or">or</div></div>`;
-      if (!r) { el.querySelector('.a').insertAdjacentHTML('beforeend', `<div class="names" style="margin-top:4vh">${g.votesIn} voted</div>`); }
+      if (!r) {
+        // who's in: faces with a tick, so the room can see whose turn is left
+        const voted = g.voted || [];
+        el.insertAdjacentHTML('beforeend', `<div class="wyr-in">${S.players.map(p => `<span class="${voted.includes(p.id) ? 'in' : ''}">${avatar(p, { cls: 'sm' })}${voted.includes(p.id) ? CHK : ''}</span>`).join('')}<em>${voted.length} of ${S.players.length} have chosen</em></div>` + holderBanner(g));
+      }
     } else if (g.kind === 'pictionary') {
       if (g.phase === 'pass') {
         el.innerHTML = top + `<div class="final"><div class="muted" style="font-size:3vh">Next artist</div><h1 style="color:${TEAMCOL(g.drawer.team)}">${esc(g.drawer.name)}</h1><div style="font-size:3.4vh">Pass them the iPad. No peeking!</div><div style="margin-top:5vh">${teamsLine}</div></div>`;

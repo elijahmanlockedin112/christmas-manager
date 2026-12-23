@@ -40,13 +40,24 @@ async function act(name, args, okMsg) {
 function diag(msg) { try { navigator.sendBeacon('/api/clientlog', `${ui.tab} | ${msg}`.slice(0, 600)); } catch { } }
 addEventListener('error', e => diag(`error ${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
 addEventListener('unhandledrejection', e => diag(`rejection ${e.reason?.message || e.reason}`));
-document.addEventListener('focusin', e => { const t = e.target; if (t.matches?.('input,textarea,select')) diag(`focus #${t.id || t.type}`); });
-document.addEventListener('focusout', e => { const t = e.target; if (t.matches?.('input,textarea')) diag(`blur #${t.id || t.type} len=${(t.value || '').length} still-in-page=${document.contains(t)}`); });
+setTimeout(() => diag(`boot ${location.protocol} ${location.host.replace(/\d+\.\d+\.\d+\.\d+/, 'lan-ip')} standalone=${!!navigator.standalone} speech=${!!(window.SpeechRecognition || window.webkitSpeechRecognition)} mic=${!!navigator.mediaDevices?.getUserMedia} ${innerWidth}x${innerHeight}`), 1500);
+// Per field: how many key presses reached it, how many something cancelled (a handler that returns false cancels
+// the key, so the letter never appears), and how many became text. Counts only, never what was typed.
+let fld = { keys: 0, blocked: 0, input: 0 };
+const fieldView = t => { let hit = '?'; try { const r = t.getBoundingClientRect(), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); hit = h === t ? 'self' : `${h?.tagName}${h?.id ? '#' + h.id : ''}`; } catch { } return `hit=${hit} ro=${t.readOnly} dis=${t.disabled} vv=${Math.round(visualViewport?.height || 0)}/${innerHeight}`; };
+document.addEventListener('focusin', e => { const t = e.target; if (t.matches?.('input,textarea,select')) { fld = { keys: 0, blocked: 0, input: 0 }; diag(`focus #${t.id || t.type} ${fieldView(t)}`); } });
+document.addEventListener('keydown', e => { if (e.target.matches?.('input,textarea')) { fld.keys++; if (e.defaultPrevented) fld.blocked++; } });
+document.addEventListener('input', e => { if (e.target.matches?.('input,textarea')) fld.input++; });
+document.addEventListener('focusout', e => { const t = e.target; if (t.matches?.('input,textarea')) diag(`blur #${t.id || t.type} len=${(t.value || '').length} keys=${fld.keys} blocked=${fld.blocked} input=${fld.input} vv=${Math.round(visualViewport?.height || 0)}/${innerHeight} still-in-page=${document.contains(t)}`); });
 // On the iPad, replacing the field you're typing in closes the keyboard and drops the text
 // (Chrome hides this by refocusing). So panels holding a focused field wait, and catch up on blur.
 function isTyping() { const a = document.activeElement; return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search|number|email|url|password|tel)$/.test(a.type))); }
 function typingIn(el) { return isTyping() && !!el?.contains(document.activeElement); }
 document.addEventListener('focusout', () => setTimeout(() => { if (!isTyping() && S) render(); }, 250));
+// iPad Safari does not move focus to a button you tap, so the field you were typing in stays focused and the
+// "wait while typing" guards would hold back the very screen update that tap asked for (Next did nothing, Draw
+// names looked dead). Chrome focuses the button, which is why only the iPad broke. A button tap ends typing first.
+document.addEventListener('click', e => { if (isTyping() && e.target.closest?.('button, [role="button"]')) document.activeElement.blur(); }, true);
 
 // ---------------- tabs ----------------
 const TABS = [['lights', 'Lights', 'tree'], ['music', 'Music', 'music'], ['games', 'Games', 'games'], ['fun', 'Fun', 'gift'], ['tv', 'TV', 'tv'], ['setup', 'Setup', 'gear']];
@@ -311,7 +322,7 @@ function renderAlexa() {
   box.querySelectorAll('[data-vol]').forEach(b => (b.onclick = () => { vol = Math.max(0, Math.min(100, vol + 10 * b.dataset.vol)); act('alexa.command', { command: 'volume', value: vol }, `Volume ${vol}`); }));
   const send = () => { const t = $('#alexaText').value.trim(); if (t) act('alexa.text', { text: t }, 'Sent to Alexa').then(() => ($('#alexaText').value = '')); };
   $('#alexaSend').onclick = send;
-  $('#alexaText').onkeydown = e => e.key === 'Enter' && send();
+  $('#alexaText').onkeydown = e => { if (e.key === 'Enter') send(); }; // never `&&`: returning false from onkeydown cancels the key
   bindAnnounce();
 }
 function announceForm() {
@@ -341,7 +352,7 @@ async function toggleListen() {
 // Everyone plays on this iPad (pass it around). Phones are optional (Setup switch in the Players box).
 const GAMES = [
   ['trivia', 'Trivia Showdown', 'One person in the hot seat at a time: your face on the TV in a Santa hat, with the clock running.', 'star'],
-  ['name-that-song', 'Name That Song', 'A real Christmas hit plays. Slap your name on the iPad to buzz in.', 'music'],
+  ['name-that-song', 'Name That Song', 'A real Christmas hit plays. Everyone gets their own song to name, one turn each. With phones it is a buzzer race.', 'music'],
   ['would-you-rather', 'Would You Rather', 'Everyone picks A or B. The tree splits red and green to show the room.', 'shuffle'],
   ['pictionary', 'Pictionary', 'Take turns drawing on the iPad with the Pencil. Everyone guesses out loud.', 'pencil'],
   ['most-likely', 'Most Likely To', 'Everyone secretly votes for who in the family fits the line. Faces and votes land on the TV.', 'people'],
@@ -534,7 +545,7 @@ function renderGames(force) {
     bindRoster(v);
   } else {
     // game mode: the whole iPad is the game (no tree, no tabs); the roster only shows before it starts
-    v.innerHTML = `<div class="sec"><div class="host"><div class="host-top"><div><div class="host-meta">${GAME_NAMES[g.kind]} · ${g.phase === 'lobby' ? 'ready to start' : g.phase === 'final' ? 'final scores' : `round ${g.round} of ${g.total}`}</div><h3 id="hostTitle"></h3></div><div class="btns" id="hostBtns"></div></div><div class="host-body" id="hostBody"></div></div></div>
+    v.innerHTML = `<div class="sec"><div class="host${g.phase === 'lobby' || g.phase === 'final' ? ' fit' : ''}"><div class="host-top"><div><div class="host-meta">${GAME_NAMES[g.kind]} · ${g.phase === 'lobby' ? 'ready to start' : g.phase === 'final' ? 'final scores' : `round ${g.round} of ${g.total}`}</div><h3 id="hostTitle"></h3></div><div class="btns" id="hostBtns"></div></div><div class="host-body" id="hostBody"></div></div></div>
       ${g.phase === 'lobby' || g.phase === 'final' ? `<div class="sec"><div class="sec-head"><h2>Players</h2><span class="aside">${S.players.length} playing</span></div>${rosterHtml()}</div>` : ''}`;
     if (g.phase === 'lobby' || g.phase === 'final') bindRoster(v);
     renderHostBits(true);
@@ -546,7 +557,25 @@ function renderHostBits(full) {
   const g = S.game; if (!g) return;
   const title = $('#hostTitle'), body = $('#hostBody'), btns = $('#hostBtns');
   const nextLabel = g.phase === 'lobby' ? (g.kind === 'ornaments' ? 'Open the workshop' : g.kind === 'telephone' ? 'Start step 1' : 'Start round 1') : g.round >= g.total && g.phase === 'reveal' ? 'Final scores' : 'Next';
-  btns.innerHTML = `${g.phase !== 'final' ? `<button class="btn primary" id="gNext">${nextLabel}</button>` : `<button class="btn primary" id="gAgain">Play again</button>`}${['question', 'vote', 'draw', 'playing', 'buzzed', 'pass', 'write', 'pick', 'guess'].includes(g.phase) ? '<button class="btn" id="gReveal">Reveal</button>' : ''}<button class="btn ghost" id="gEnd">End</button>`;
+  // Next is only the big button between rounds. Mid-round it becomes a small Skip that needs a second
+  // tap: people tapped the red Next to "confirm" their own pick and skipped everyone's turn.
+  const between = ['lobby', 'reveal', 'gallery', 'verdict'].includes(g.phase);
+  btns.innerHTML = g.phase === 'final' ? `<button class="btn primary" id="gAgain">Play again</button><button class="btn ghost" id="gEnd">End</button>`
+    : between ? `<button class="btn primary" id="gNext">${nextLabel}</button><button class="btn ghost" id="gEnd" data-confirm="End the game?">End</button>`
+    : `<button class="btn ghost" id="gNext" data-confirm="${g.hotSeat && g.turn ? `Skip ${esc(g.turn.name)}? They get a turn back later.` : 'Skip this round?'}">Skip</button>${['question', 'vote', 'playing', 'buzzed', 'pass', 'write', 'pick', 'guess'].includes(g.phase) ? '<button class="btn ghost" id="gReveal" data-confirm="Reveal now?">Reveal</button>' : ''}<button class="btn ghost" id="gEnd" data-confirm="End the game?">End</button>`;
+  if (btns.dataset.key !== `${g.round}:${g.phase}`) { btns.dataset.key = `${g.round}:${g.phase}`; btns.dataset.at = Date.now(); }
+  if (!btns.dataset.confirmBound) {
+    btns.dataset.confirmBound = '1';
+    // first tap arms the button (it turns red and asks), a second tap within 3 s does it
+    btns.addEventListener('click', e => {
+      // reveals move on by themselves: a tap meant for the old Next must not land on the new button
+      if (Date.now() - (+btns.dataset.at || 0) < 700) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+      const b = e.target.closest('[data-confirm]'); if (!b || b.classList.contains('armed')) return;
+      e.stopImmediatePropagation(); e.preventDefault();
+      b.dataset.label = b.textContent; b.textContent = b.dataset.confirm; b.classList.add('armed');
+      setTimeout(() => { if (b.isConnected && b.classList.contains('armed')) { b.classList.remove('armed'); b.textContent = b.dataset.label; } }, 3000);
+    }, true);
+  }
   $('#gNext') && ($('#gNext').onclick = () => act('game.next', { round: g.round, phase: g.phase }));
   $('#gAgain') && ($('#gAgain').onclick = () => act('game.start', { kind: g.kind }));
   $('#gReveal') && ($('#gReveal').onclick = () => act('game.reveal', { round: g.round }));
@@ -558,7 +587,8 @@ function renderHostBits(full) {
   const locals = S.players.filter(p => p.local);
   if (g.phase === 'lobby') {
     title.textContent = 'Everyone ready?';
-    body.innerHTML = `<p class="hint" style="margin:0">${S.players.length} playing. Add anyone missing below${S.players.some(p => p.local && !p.photo) ? ', tap a face to add a photo,' : ''} then start.${g.kind === 'portraits' ? ' Everyone secretly draws someone else, so photos make it better.' : ''}</p>${g.kind === 'ornaments' ? di().ornamentManager() : ''}`;
+    const how = (GAMES.find(x => x[0] === g.kind) || [])[2];
+    body.innerHTML = `${how ? `<div class="lobby-how">${esc(how)}</div>` : ''}<p class="hint" style="margin:0">${S.players.length} playing. Add anyone missing below${S.players.some(p => p.local && !p.photo) ? ', tap a face to add a photo,' : ''} then start.${g.kind === 'portraits' ? ' Everyone secretly draws someone else, so photos make it better.' : ''}</p>${g.kind === 'ornaments' ? di().ornamentManager() : ''}`;
     if (g.kind === 'ornaments') di().bindOrnaments(body);
     return;
   }
@@ -576,8 +606,9 @@ function renderHostBits(full) {
     title.textContent = `${p.name}'s turn`;
     $('#gNext') && g.phase === 'turn' && ($('#gNext').textContent = `Skip ${p.name}`);
     if (g.phase === 'turn') {
-      body.innerHTML = `<div class="seat">${face(p, 150)}<div class="seat-name" style="color:${p.color}">Pass the iPad to ${esc(p.name)}</div><div class="host-meta">Question ${g.round} of ${g.total}${g.turn.streak >= 2 ? ` · ${g.turn.streak} in a row` : ''}</div><button class="btn primary seat-go" id="seatGo">I'm ${esc(p.name)}, show my question</button></div>`;
-      $('#seatGo').onclick = () => act('game.turnReady', { round: g.round });
+      ppReset(`trivia:${g.round}`);
+      handoff(g, body, [p], 1, 'show my question', { onGo: () => act('game.turnReady', { round: g.round }) });
+      body.querySelector('.handoff').insertAdjacentHTML('beforeend', `<div class="ho-count">Question ${g.round} of ${g.total}${g.turn.streak >= 2 ? ` · ${g.turn.streak} in a row` : ''}</div>`);
     } else if (g.phase === 'question') {
       const picked = g.picked !== null && g.picked !== undefined;
       body.innerHTML = `<div class="seat-q"><div class="seat-head">${face(p, 54)}<div class="grow"><div class="host-meta">${esc(g.category || '')}</div><div class="host-q" style="margin:2px 0 0">${esc(g.q)}</div></div></div><div class="seat-timer"><i style="animation-duration:${Math.max(0, g.endsAt - net.now())}ms"></i></div>
@@ -586,6 +617,25 @@ function renderHostBits(full) {
     } else {
       const pts = g.gained?.[p.id];
       body.innerHTML = `<div class="seat">${face(p, 110)}<div class="seat-name ${pts ? 'good' : 'bad'}">${pts ? `+${pts}${g.turn.streak >= 3 ? ` · ${g.turn.streak} in a row!` : ''}` : g.turn.timedOut ? "Time's up!" : 'So close!'}</div><div class="answer-line">${esc(g.choices[g.answer])}</div><p class="host-meta">${esc(g.fact || '')}</p>${scoreline}</div>`;
+    }
+    return;
+  }
+  if (g.kind === 'name-that-song' && g.hotSeat && g.turn) {
+    // hot seat: everyone gets their own song; the iPad is just that person's screen
+    const p = personOf(g.turn.pid) || g.turn;
+    title.textContent = `${p.name}'s song`;
+    $('#gNext') && g.phase === 'turn' && ($('#gNext').textContent = `Skip ${p.name}`);
+    if (g.phase === 'turn') {
+      ppReset(`song:${g.round}`);
+      handoff(g, body, [p], 1, 'play my song', { onGo: () => act('game.turnReady', { round: g.round }) });
+      body.querySelector('.handoff').insertAdjacentHTML('beforeend', `<div class="ho-count">Song ${g.round} of ${g.total}</div>`);
+    } else if (g.phase === 'playing') {
+      body.innerHTML = `<div class="seat-q"><div class="seat-head">${face(p, 54)}<div class="grow"><div class="host-meta">Song ${g.round} of ${g.total}</div><div class="host-q" style="margin:2px 0 0">Which song is it?</div></div></div><div class="seat-timer"><i style="animation-duration:${Math.max(0, g.endsAt - net.now())}ms"></i></div>
+        <div class="bigans">${g.choices.map((c, i) => `<button class="bans" data-pick="${i}" style="background:${ANS[i]}"><b>${'ABCD'[i]}</b>${esc(c.title)}</button>`).join('')}</div></div>`;
+      body.querySelectorAll('[data-pick]').forEach(b => (b.onclick = () => { body.querySelector('.bigans').innerHTML = `<div class="locked">Locked in: ${'ABCD'[+b.dataset.pick]}. Look at the TV…</div>`; act('game.pick', { pid: p.id, choice: +b.dataset.pick }); }));
+    } else {
+      const pts = g.winner === p.id ? g.points : 0;
+      body.innerHTML = `<div class="seat">${face(p, 110)}<div class="seat-name ${pts ? 'good' : 'bad'}">${pts ? `+${pts}` : 'So close!'}</div><div class="answer-line">${esc(g.item?.title || '')}</div><p class="host-meta">${esc(g.item?.artist || '')}</p>${scoreline}</div>`;
     }
     return;
   }
@@ -607,7 +657,7 @@ function renderHostBits(full) {
   } else if (g.kind === 'name-that-song') {
     if (g.phase === 'playing') {
       title.textContent = 'Know it? Slap your name!';
-      body.innerHTML = `<div class="buzzers">${S.players.map(p => `<button class="buzzer" data-buzz="${p.id}" style="background:${g.solo ? p.color : teamOf(p.team).color}"${(g.wrong || []).includes(p.id) ? ' disabled' : ''}>${g.solo ? face(p, 44) : ''}${esc(p.name)}</button>`).join('')}</div><p class="host-meta mt">${g.source === 'alexa' ? 'Playing on Alexa.' : g.source === 'preview' ? 'Playing the real song on the TV.' : 'Playing a carol on the TV.'} A wrong guess locks you out for this song.</p>`;
+      body.innerHTML = `<div class="buzzers">${S.players.map(p => `<button class="buzzer" data-buzz="${p.id}" style="background:${g.solo ? p.color : teamOf(p.team).color}"${(g.wrong || []).includes(p.id) ? ' disabled' : ''}>${g.solo ? face(p, 72) : ''}${esc(p.name)}</button>`).join('')}</div><p class="host-meta mt">${g.source === 'alexa' ? 'Playing on Alexa.' : g.source === 'preview' ? 'Playing the real song on the TV.' : 'Playing a carol on the TV.'} A wrong guess locks you out for this song.</p>`;
       body.querySelectorAll('[data-buzz]').forEach(b => b.addEventListener('pointerdown', e => { e.preventDefault(); act('game.buzz', { pid: b.dataset.buzz }); }));
     } else if (g.phase === 'buzzed') {
       const p = S.players.find(x => x.id === g.buzz.pid);
@@ -620,11 +670,21 @@ function renderHostBits(full) {
     }
   } else if (g.kind === 'would-you-rather') {
     title.textContent = 'Would you rather…';
-    const key = `${g.round}:${g.a}`;
-    if (ui.voteRound !== key) { ui.voteRound = key; ui.votes = {}; }
-    body.innerHTML = `<div class="two"><div class="box"><b style="color:#ff6a5e">A</b> ${esc(g.a)}${g.result ? `<div class="host-meta mt">${g.result.a.length} votes</div>` : ''}</div><div class="box"><b style="color:#3fd17c">B</b> ${esc(g.b)}${g.result ? `<div class="host-meta mt">${g.result.b.length} votes</div>` : ''}</div></div>` +
-      (g.phase === 'vote' ? `<div class="rows mt">${locals.map(p => `<div class="row" style="min-height:52px"><div class="grow"><div class="t"><span style="color:${teamOf(p.team).color}">●</span> ${esc(p.name)}</div></div><button class="btn sm${ui.votes[p.id] === 'a' ? ' primary' : ''}" data-vote="a" data-vp="${p.id}">A</button><button class="btn sm" data-vote="b" data-vp="${p.id}" style="${ui.votes[p.id] === 'b' ? 'background:#1f9a52;border-color:#1f9a52;color:#fff' : ''}">B</button></div>`).join('')}</div>` : '');
-    body.querySelectorAll('[data-vote]').forEach(b => (b.onclick = () => { ui.votes[b.dataset.vp] = b.dataset.vote; act('game.vote', { pid: b.dataset.vp, side: b.dataset.vote }); renderGames(true); }));
+    if (g.phase === 'vote') {
+      // pass and play: one person at a time, big A/B halves, nobody else sees the pick
+      ppReset(`wyr:${g.round}:${g.a}`);
+      const left = S.players.filter(p => !(g.voted || []).includes(p.id));
+      const voter = ui.voter && left.find(p => p.id === ui.voter);
+      if (!left.length) body.innerHTML = allIn();
+      else if (!voter) handoff(g, body, left, S.players.length, 'show my choice');
+      else {
+        body.innerHTML = `${asWho(voter, 'Choosing')}<div class="duel"><button class="duel-opt a" data-vote="a"><b>A</b><span>${esc(g.a)}</span></button><div class="duel-or">or</div><button class="duel-opt b" data-vote="b"><b>B</b><span>${esc(g.b)}</span></button></div>`;
+        wireWho(body);
+        body.querySelectorAll('[data-vote]').forEach(b => (b.onclick = () => { const v = ui.voter; ui.voter = null; lockedFlash(voter); act('game.vote', { pid: v, side: b.dataset.vote }); renderGames(true); }));
+      }
+    } else {
+      body.innerHTML = `<div class="duel res"><div class="duel-opt a${g.result?.share >= 0.5 ? ' win' : ''}"><b>A</b><span>${esc(g.a)}</span><em>${g.result?.a.length || 0} ${g.result?.a.length === 1 ? 'vote' : 'votes'}${g.result?.a.length ? ': ' + g.result.a.map(esc).join(', ') : ''}</em></div><div class="duel-opt b${g.result?.share <= 0.5 ? ' win' : ''}"><b>B</b><span>${esc(g.b)}</span><em>${g.result?.b.length || 0} ${g.result?.b.length === 1 ? 'vote' : 'votes'}${g.result?.b.length ? ': ' + g.result.b.map(esc).join(', ') : ''}</em></div></div>${scoreline}`;
+    }
   } else if (g.kind === 'pictionary') {
     if (g.phase === 'pass') {
       title.textContent = `${g.drawer.name} draws next`;
@@ -640,40 +700,79 @@ function renderHostBits(full) {
       $('#awardRow').innerHTML = S.players.filter(p => p.id !== g.drawer?.pid).map(p => `<button class="btn" data-award="${p.id}" style="border-color:${teamOf(p.team).color}"><i style="width:10px;height:10px;border-radius:50%;background:${teamOf(p.team).color};display:inline-block"></i>${esc(p.name)}</button>`).join('') + '<button class="btn ghost" id="nobody">Nobody got it</button>';
       $('#awardRow').querySelectorAll('[data-award]').forEach(b => (b.onclick = () => act('game.award', { pid: b.dataset.award })));
       $('#nobody').onclick = () => act('game.reveal', { round: g.round });
+      const aw = $('#awardRow').previousElementSibling; if (aw) aw.textContent = g.grace ? "Time's up! Tap who got it before it moves on:" : 'Someone shouted it? Tap who got it:';
     } else {
       title.textContent = g.word ? `It was "${g.word}"` : 'Pictionary';
       body.innerHTML = `${g.correct?.length ? `<p class="host-meta">Got it: ${g.correct.map(c => esc(c.name)).join(', ')}</p>` : '<p class="host-meta">Nobody got it this time.</p>'}${scoreline}`;
     }
   }
 }
+/// ---------- pass and play ----------
+// "Everyone answers" rounds go one person at a time: a big hand-off screen ("Pass the iPad to Trinity"),
+// then that person's private choice with huge buttons, a "Locked in" flash, and on to the next person.
+// The TV shows who has the iPad. No clock while the iPad goes around.
+ui.voter = null; ui.draft = ''; ui.myCaps = {}; ui.pp = { key: '', next: null, told: '' };
+function ppReset(key) { if (ui.pp.key !== key) { ui.pp = { key, next: null, told: '' }; ui.voter = null; ui.draft = ''; } }
+const allIn = (msg = 'Everyone is in!') => `<div class="allin"><div class="allin-t">${msg}</div><div class="allin-s">Eyes on the TV…</div></div>`;
+function handoff(g, body, left, total, verb, { onGo } = {}) {
+  const next = left.find(p => p.id === ui.pp.next) || left[0];
+  const done = total - left.length;
+  body.innerHTML = `<div class="handoff">
+    <div class="ho-face">${face(next, 200)}</div>
+    <div class="ho-pass">Pass the iPad to</div>
+    <div class="ho-name" style="color:${next.color}">${esc(next.name)}</div>
+    <button class="ho-go" id="hoGo" style="--c:${next.color}">I'm ${esc(next.name)}, ${esc(verb)}</button>
+    ${left.length > 1 ? `<div class="ho-alt"><span>Someone else first?</span>${left.filter(p => p.id !== next.id).map(p => `<button class="ho-alt-p" data-next="${p.id}">${face(p, 54)}<b>${esc(p.name)}</b></button>`).join('')}</div>` : ''}
+    ${total > 1 ? `<div class="ho-count">${done} of ${total} in</div>` : ''}
+  </div>`;
+  // tell the TV who should grab the iPad (once per person, not on every redraw)
+  const tell = `${ui.pp.key}:${next.id}`;
+  if (ui.pp.told !== tell) { ui.pp.told = tell; net.act('game.holder', { pid: next.id, mode: 'pass' }).catch(() => {}); }
+  $('#hoGo').onclick = () => {
+    if (onGo) return onGo(next);
+    ui.voter = next.id; ui.pp.next = null; sfx('tap');
+    net.act('game.holder', { pid: next.id, mode: 'choose' }).catch(() => {});
+    renderGames(true);
+  };
+  body.querySelectorAll('[data-next]').forEach(b => (b.onclick = () => { ui.pp.next = b.dataset.next; renderGames(true); }));
+}
+const asWho = (p, verb = 'Voting') => `<div class="voting-as">${face(p, 52)}<div class="grow"><div class="host-meta">${verb} as</div><b style="color:${p.color}">${esc(p.name)}</b></div><button class="btn ghost" id="notMe">Not me</button></div>`;
+function wireWho(body) { const b = body.querySelector('#notMe'); if (b) b.onclick = () => { ui.voter = null; ui.pp.told = ''; renderGames(true); }; }
+// a big "Locked in" stamp over everything for a moment, so the person knows it counted before passing on
+function lockedFlash(p) {
+  const d = document.createElement('div');
+  d.className = 'lockflash';
+  d.innerHTML = `<div style="--c:${p?.color || 'var(--green)'}">${icon('check')}<b>Locked in</b><span>Pass the iPad on</span></div>`;
+  document.body.appendChild(d);
+  setTimeout(() => d.remove(), 1300);
+}
+function sfx() { try { navigator.vibrate?.(15); } catch { } }
+
 // ---------- family games (Most Likely To, Mind Reader, Caption Chaos) ----------
-// Players tap their own face to say who they are, so the iPad can go around in any order.
-ui.voter = null; ui.draft = ''; ui.myCaps = {}; ui.partyKey = '';
-const facePick = (p, attr) => `<button class="pface" ${attr}="${p.id}" style="--c:${p.color}">${face(p, 104)}<span>${esc(p.name)}</span></button>`;
+const facePick = (p, attr) => `<button class="pface" ${attr}="${p.id}" style="--c:${p.color}">${face(p, 128)}<span>${esc(p.name)}</span></button>`;
 function partyHost(g, title, body, scoreline) {
   const x = g.x || {}, byId = id => personOf(id);
-  const key = `${g.kind}:${g.round}:${g.phase}`;
-  if (ui.partyKey !== key) { ui.partyKey = key; ui.voter = null; ui.draft = ''; if (g.phase === 'write') ui.myCaps = {}; }
+  ppReset(`${g.kind}:${g.round}:${g.phase}`);
+  if (g.phase === 'write' && ui.pp.capRound !== g.round) { ui.pp.capRound = g.round; ui.myCaps = {}; }
   const redo = () => renderGames(true);
-  const voter = ui.voter && byId(ui.voter);
-  const asLine = p => `<div class="voting-as">${face(p, 44)}<div class="grow"><div class="host-meta">Voting as</div><b style="color:${p.color}">${esc(p.name)}</b></div><button class="btn sm ghost" id="notMe">Not me</button></div>`;
-  const wire = () => { $('#notMe') && ($('#notMe').onclick = () => { ui.voter = null; redo(); }); body.querySelectorAll('[data-who]').forEach(b => (b.onclick = () => { ui.voter = b.dataset.who; redo(); })); };
-  const waiting = n => `<div class="host-meta" style="text-align:center;margin-top:14px">${x.voted?.length ?? n} of ${S.players.length} done</div>`;
+  const pending = done => S.players.filter(p => !done.includes(p.id));
 
   if (g.kind === 'most-likely') {
     title.textContent = 'Most likely to…';
     if (g.phase === 'vote') {
-      const left = S.players.filter(p => !x.voted.includes(p.id));
-      body.innerHTML = `<div class="plead">Who is the most likely to</div><div class="host-q big">${esc(x.prompt)}?</div>` +
-        (!left.length ? `<p class="host-meta">Everyone voted. Look at the TV…</p>`
-          : voter && left.some(p => p.id === voter.id) ? `${asLine(voter)}<div class="host-meta" style="margin:10px 0">Tap the one person who is the most likely. You can pick yourself.</div><div class="pgrid">${S.players.map(p => facePick(p, 'data-vote')).join('')}</div>`
-            : `<div class="host-meta" style="margin:10px 0">Who is voting? Tap your face.</div><div class="pgrid">${left.map(p => facePick(p, 'data-who')).join('')}</div>`) + waiting();
-      wire();
-      body.querySelectorAll('[data-vote]').forEach(b => (b.onclick = () => { const v = ui.voter; ui.voter = null; act('game.ballot', { pid: v, target: b.dataset.vote }); toast('Locked in. Pass the iPad on.'); redo(); }));
+      const left = pending(x.voted), voter = ui.voter && left.find(p => p.id === ui.voter);
+      const q = `<div class="plead">Who is the most likely to</div><div class="host-q big">${esc(x.prompt)}?</div>`;
+      if (!left.length) body.innerHTML = q + allIn('Everyone voted!');
+      else if (!voter) { handoff(g, body, left, S.players.length, 'vote'); body.querySelector('.handoff').insertAdjacentHTML('afterbegin', `<div class="ho-q">${esc(x.prompt)}?</div>`); }
+      else {
+        body.innerHTML = `${asWho(voter)}${q}<div class="pgrid big">${S.players.map(p => facePick(p, 'data-vote')).join('')}</div><div class="host-meta" style="text-align:center">Tap one person. You can pick yourself.</div>`;
+        wireWho(body);
+        body.querySelectorAll('[data-vote]').forEach(b => (b.onclick = () => { const v = ui.voter; ui.voter = null; lockedFlash(voter); act('game.ballot', { pid: v, target: b.dataset.vote }); redo(); }));
+      }
     } else {
       const names = (x.winners || []).map(id => byId(id)?.name).filter(Boolean);
       title.textContent = names.length ? `${names.join(' & ')}!` : 'Nobody agrees';
-      body.innerHTML = `<div class="plead">Most likely to</div><div class="host-q">${esc(x.prompt)}</div><div class="rank">${[...S.players].sort((a, b) => (x.tally[b.id] || 0) - (x.tally[a.id] || 0)).map(p => `<div class="${x.winners?.includes(p.id) ? 'win' : ''}">${face(p, 36)}<span class="grow">${esc(p.name)}</span><b class="num">${x.tally[p.id] || 0}</b></div>`).join('')}</div>${scoreline}`;
+      body.innerHTML = `<div class="plead">Most likely to</div><div class="host-q">${esc(x.prompt)}</div><div class="rank">${[...S.players].sort((a, b) => (x.tally[b.id] || 0) - (x.tally[a.id] || 0)).map(p => `<div class="${x.winners?.includes(p.id) ? 'win' : ''}">${face(p, 40)}<span class="grow">${esc(p.name)}</span><b class="num">${x.tally[p.id] || 0}</b></div>`).join('')}</div>${scoreline}`;
     }
     return;
   }
@@ -681,26 +780,28 @@ function partyHost(g, title, body, scoreline) {
   if (g.kind === 'mind-reader') {
     const sp = byId(x.spot?.id) || x.spot;
     title.textContent = `${sp.name} is in the spotlight`;
-    const opt = (s, i) => `<span class="mr-opt"><b>${'AB'[i]}</b>${esc(x[s])}</span>`;
+    const duel = attr => `<div class="duel"><button class="duel-opt a" ${attr}="a"><b>A</b><span>${esc(x.a)}</span></button><div class="duel-or">or</div><button class="duel-opt b" ${attr}="b"><b>B</b><span>${esc(x.b)}</span></button></div>`;
     if (g.phase === 'turn') {
       $('#gNext') && ($('#gNext').textContent = `Skip ${sp.name}`);
-      body.innerHTML = `<div class="seat">${face(sp, 150)}<div class="seat-name" style="color:${sp.color}">Pass the iPad to ${esc(sp.name)}</div><div class="host-meta">Round ${g.round} of ${g.total} · everyone else, look away from the screen</div><button class="btn primary seat-go" id="seatGo">I'm ${esc(sp.name)}, show my choice</button></div>`;
-      $('#seatGo').onclick = () => act('game.turnReady', { round: g.round });
+      handoff(g, body, [sp], 1, 'show my choice', { onGo: () => act('game.turnReady', { round: g.round }) });
+      body.querySelector('.ho-pass').textContent = 'Spotlight on';
+      body.querySelector('.handoff').insertAdjacentHTML('beforeend', '<div class="ho-count">Everyone else, look away from the iPad</div>');
     } else if (g.phase === 'pick') {
-      body.innerHTML = `<div class="seat">${face(sp, 70)}<div class="seat-name">${esc(sp.name)}, which would YOU pick?</div><div class="host-meta">Be honest. The others are going to guess.</div></div><div class="bigans mr-two"><button class="bans" data-side="a" style="background:${ANS[0]}">${opt('a', 0)}</button><button class="bans" data-side="b" style="background:${ANS[3]}">${opt('b', 1)}</button></div>`;
-      body.querySelectorAll('[data-side]').forEach(b => (b.onclick = () => { body.querySelector('.bigans').innerHTML = '<div class="locked">Locked in. Pass the iPad on.</div>'; act('game.pickSide', { pid: sp.id, side: b.dataset.side }); }));
+      body.innerHTML = `<div class="plead" style="text-align:center">${esc(sp.name)}, which would YOU pick? Be honest.</div>${duel('data-side')}`;
+      body.querySelectorAll('[data-side]').forEach(b => (b.onclick = () => { lockedFlash(sp); body.querySelector('.duel').innerHTML = allIn('Locked in'); act('game.pickSide', { pid: sp.id, side: b.dataset.side }); }));
     } else if (g.phase === 'guess') {
-      const left = S.players.filter(p => p.id !== sp.id && !x.guessed.includes(p.id));
-      body.innerHTML = `<div class="plead">What did ${esc(sp.name)} pick?</div>` +
-        (!left.length ? `<p class="host-meta">Everyone guessed. Look at the TV…</p>`
-          : voter && left.some(p => p.id === voter.id) ? `${asLine(voter).replace('Voting as', 'Guessing as')}<div class="bigans mr-two"><button class="bans" data-gs="a" style="background:${ANS[0]}">${opt('a', 0)}</button><button class="bans" data-gs="b" style="background:${ANS[3]}">${opt('b', 1)}</button></div>`
-            : `<div class="host-meta" style="margin:10px 0">Who is guessing? Tap your face.</div><div class="pgrid">${left.map(p => facePick(p, 'data-who')).join('')}</div>`) + `<div class="host-meta" style="text-align:center;margin-top:14px">${x.guessed.length} of ${S.players.length - 1} guessed</div>`;
-      wire();
-      body.querySelectorAll('[data-gs]').forEach(b => (b.onclick = () => { const v = ui.voter; ui.voter = null; act('game.guessSide', { pid: v, side: b.dataset.gs }); toast('Locked in. Pass the iPad on.'); redo(); }));
+      const left = S.players.filter(p => p.id !== sp.id && !x.guessed.includes(p.id)), voter = ui.voter && left.find(p => p.id === ui.voter);
+      if (!left.length) body.innerHTML = allIn('Everyone guessed!');
+      else if (!voter) { handoff(g, body, left, S.players.length - 1, `guess ${sp.name}'s pick`); }
+      else {
+        body.innerHTML = `${asWho(voter, 'Guessing')}<div class="plead" style="text-align:center">What did ${esc(sp.name)} pick?</div>${duel('data-gs')}`;
+        wireWho(body);
+        body.querySelectorAll('[data-gs]').forEach(b => (b.onclick = () => { const v = ui.voter; ui.voter = null; lockedFlash(voter); act('game.guessSide', { pid: v, side: b.dataset.gs }); redo(); }));
+      }
     } else {
       const right = (x.right || []).map(id => byId(id)?.name).filter(Boolean);
       title.textContent = right.length ? `${sp.name} is ${right.length === x.others ? 'an open book' : 'readable'}` : `${sp.name} fooled everyone`;
-      body.innerHTML = `<div class="seat">${face(sp, 84)}<div class="seat-name">${sp.name} picked</div><div class="answer-line">${esc(x[x.pick] || '')}</div><p class="host-meta">${right.length ? `Read correctly by ${right.map(esc).join(', ')}` : 'Nobody saw that coming.'}</p></div>${scoreline}`;
+      body.innerHTML = `<div class="seat">${face(sp, 110)}<div class="seat-name">${esc(sp.name)} picked</div><div class="answer-line">${esc(x[x.pick] || '')}</div><p class="host-meta">${right.length ? `Read correctly by ${right.map(esc).join(', ')}` : 'Nobody saw that coming.'}</p></div>${scoreline}`;
     }
     return;
   }
@@ -710,26 +811,28 @@ function partyHost(g, title, body, scoreline) {
   const scene = `<div class="plead">The scene</div><div class="host-q big">${esc(x.scene)}</div><div class="cap-ask">${esc(x.ask)}</div>`;
   if (g.phase === 'write') {
     title.textContent = 'Write the caption';
-    const left = S.players.filter(p => !x.written.includes(p.id));
-    body.innerHTML = scene + bar + (!left.length ? `<p class="host-meta">All captions are in. Look at the TV…</p>`
-      : voter && left.some(p => p.id === voter.id) ? `${asLine(voter).replace('Voting as', 'Writing as')}<textarea id="capText" class="cap-input" maxlength="90" rows="2" placeholder="Make it funny. Keep it short." autocomplete="off" autocapitalize="sentences"></textarea><div class="btns mt"><button class="btn primary" id="capGo" style="height:54px;flex:1">Lock it in</button><button class="btn ghost" id="capSkip" style="height:54px">Skip me</button></div>`
-        : `<div class="host-meta" style="margin:10px 0">Who is writing? Tap your face.</div><div class="pgrid">${left.map(p => facePick(p, 'data-who')).join('')}</div>`) + `<div class="host-meta" style="text-align:center;margin-top:14px">${x.written.length} of ${S.players.length} in${x.elf ? ' · an elf is writing one too' : ''}</div>`;
-    wire();
-    const ta = $('#capText');
-    if (ta) {
+    const left = pending(x.written), voter = ui.voter && left.find(p => p.id === ui.voter);
+    if (!left.length) body.innerHTML = scene + allIn('All the captions are in!');
+    else if (!voter) handoff(g, body, left, S.players.length, 'write mine');
+    else {
+      body.innerHTML = `${asWho(voter, 'Writing')}${scene}${bar}<textarea id="capText" class="cap-input" maxlength="90" rows="2" placeholder="Make it funny. Keep it short." autocomplete="off" autocapitalize="sentences"></textarea><div class="cap-go"><button class="btn primary" id="capGo">Lock it in</button><button class="btn ghost" id="capSkip">Skip me</button></div>`;
+      wireWho(body);
+      const ta = $('#capText');
       ta.value = ui.draft; ta.oninput = () => (ui.draft = ta.value);
-      $('#capGo').onclick = () => { const t = ta.value.replace(/\s+/g, ' ').trim(); if (!t) { toast('Type a caption first', true); return; } const v = ui.voter; ui.myCaps[v] = t.slice(0, 90); ui.voter = null; ui.draft = ''; act('game.caption', { pid: v, text: t }); toast('Caption locked. Pass the iPad on.'); redo(); };
-      $('#capSkip').onclick = () => { const v = ui.voter; ui.voter = null; ui.draft = ''; act('game.caption', { pid: v, skip: true }); redo(); };
+      $('#capGo').onclick = () => { const t = ta.value.replace(/\s+/g, ' ').trim(); if (!t) { toast('Type a caption first', true); return; } const v = ui.voter; ui.myCaps[v] = t.slice(0, 90); ui.voter = null; ui.draft = ''; ta.blur(); lockedFlash(voter); act('game.caption', { pid: v, text: t }); redo(); };
+      $('#capSkip').onclick = () => { const v = ui.voter; ui.voter = null; ui.draft = ''; ta.blur(); act('game.caption', { pid: v, skip: true }); redo(); };
     }
   } else if (g.phase === 'vote') {
     title.textContent = 'Vote for the funniest';
-    const left = S.players.filter(p => !x.voted.includes(p.id));
+    const left = pending(x.voted), voter = ui.voter && left.find(p => p.id === ui.voter);
     const mine = voter && ui.myCaps[voter.id];
-    body.innerHTML = scene + bar + (!left.length ? `<p class="host-meta">Everyone voted. Look at the TV…</p>`
-      : voter && left.some(p => p.id === voter.id) ? `${asLine(voter)}<div class="caps">${x.entries.filter(e => e.text !== mine).map(e => `<button class="capbtn" data-cap="${e.id}">${esc(e.text)}</button>`).join('')}</div>`
-        : `<div class="host-meta" style="margin:10px 0">Who is voting? Tap your face. Your own caption is hidden from you.</div><div class="pgrid">${left.map(p => facePick(p, 'data-who')).join('')}</div>`) + waiting();
-    wire();
-    body.querySelectorAll('[data-cap]').forEach(b => (b.onclick = () => { const v = ui.voter; ui.voter = null; act('game.ballot', { pid: v, target: b.dataset.cap }); toast('Vote locked. Pass the iPad on.'); redo(); }));
+    if (!left.length) body.innerHTML = allIn('Everyone voted!');
+    else if (!voter) handoff(g, body, left, S.players.length, 'vote');
+    else {
+      body.innerHTML = `${asWho(voter)}<div class="cap-ask" style="margin:6px 0 12px">${esc(x.ask)}</div><div class="caps big">${x.entries.filter(e => e.text !== mine).map(e => `<button class="capbtn" data-cap="${e.id}">${esc(e.text)}</button>`).join('')}</div><div class="host-meta" style="text-align:center">Your own caption is hidden from you.</div>`;
+      wireWho(body);
+      body.querySelectorAll('[data-cap]').forEach(b => (b.onclick = () => { const v = ui.voter; ui.voter = null; lockedFlash(voter); act('game.ballot', { pid: v, target: b.dataset.cap }); redo(); }));
+    }
   } else {
     const w = x.entries.find(e => e.id === x.winners?.[0]);
     title.textContent = w ? (w.author === 'elf' ? 'The elf wins this one' : `${byId(w.author)?.name || 'Someone'} wins the round`) : 'No votes this round';
@@ -1127,8 +1230,8 @@ function renderAi() {
     $('#mlGo').onclick = () => act('ai.madlibs', { words: Object.fromEntries(ML_PROMPTS.map(([k], i) => [k, ui.ml.words[i]])) }, 'Story time on the TV').then(() => { ui.ml = { i: 0, words: {} }; renderAi(); });
     $('#mlReset').onclick = () => { ui.ml = { i: 0, words: {} }; renderAi(); };
   } else {
-    const next = () => { const w = $('#mlWord').value.trim(); if (!w) return toast('Type a word first', true); ui.ml.words[ui.ml.i] = w; ui.ml.i++; renderAi(); $('#mlWord')?.focus(); };
-    $('#mlNext').onclick = next; $('#mlWord').onkeydown = e => e.key === 'Enter' && next();
+    const next = () => { const w = $('#mlWord').value.trim(); if (!w) return toast('Type a word first', true); ui.ml.words[ui.ml.i] = w; ui.ml.i++; document.activeElement?.blur?.(); renderAi(); $('#mlWord')?.focus(); };
+    $('#mlNext').onclick = next; $('#mlWord').onkeydown = e => { if (e.key === 'Enter') next(); };
   }
   $('#asGo').onclick = () => {
     const q = $('#asQ').value.trim(); if (!q) return toast('Type a question', true);

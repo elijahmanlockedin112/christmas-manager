@@ -11,6 +11,7 @@
     "start": "node server/index.mjs",
     "test": "node --test \"test/*.test.mjs\"",
     "e2e": "node test/e2e/run.mjs",
+    "typing": "node test/e2e/typing.mjs",
     "carols": "node tools/validate-carols.mjs"
   },
   "dependencies": {

@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { previewFor } from './previews.mjs';
+import { Played } from './played.mjs';
 import { PARTY_KINDS, partyMethods } from './party.mjs';
 import { DRAW_KINDS, drawMethods } from './draw-games.mjs';
 
@@ -45,7 +46,10 @@ export class Games {
     this.players = new Map(); // id -> {id, name, team, score, sockets:Set}
     this.timer = null;
     this.secret = {};
-    this.used = { trivia: new Set(), hits: new Set(), wyr: new Set(), pict: new Set() };
+    // remembered in data/played.json: no repeats until a whole pool has been played, across games and restarts
+    this.played = new Played(app.dataDir, app.log);
+    const pools = { trivia: 'trivia', hits: 'hits', wyr: 'wyr', pict: 'pictionary' };
+    this.used = Object.fromEntries(Object.entries(pools).map(([k, c]) => [k, this.played.of(k, () => this.app.content[c])]));
     this.strokes = [];
     this.drawings = new Map(); // finished PNG drawings of the drawing games (server/draw-games.mjs), by id
     this.drawIdx = -1;
@@ -63,6 +67,14 @@ export class Games {
   }
   // "already asked" memory: separate for custom games so their indexes never mix with the built-in pools'
   usedOf(name) { return this.g?.opts?.custom ? (this.customUsed ||= {})[name] ||= new Set() : this.used[name]; }
+  // a random item nobody has had yet; once the whole list is used, start over
+  pickFresh(list, used) {
+    let fresh = list.filter(it => !used.has(it));
+    if (!fresh.length) { used.clear(); fresh = list; }
+    const it = fresh[Math.floor(Math.random() * fresh.length)];
+    used.add(it);
+    return it;
+  }
   get g() { return this.app.state.game; }
   set g(v) { this.app.state.game = v; this.app.changed(); }
 
@@ -74,7 +86,16 @@ export class Games {
   // Everyone for themselves (the default for the family): scores, turns and the winner are per person.
   solo() { return this.app.config.settings.solo !== false; }
   // Solo trivia passes the iPad: one person per question, on the TV with a timer.
-  hotSeat() { return this.solo() && this.localCount() > 0 && ![...this.players.values()].some(p => !p.local && p.sockets.size); }
+  hotSeat() { return this.solo() && this.passing(); }
+  // Everyone plays on the one iPad (no phones joined): "everyone answers" rounds go person by person with no
+  // clock, and reveal once the last person is in.
+  passing() { return this.localCount() > 0 && ![...this.players.values()].some(p => !p.local && p.sockets.size); }
+  // Who has the iPad right now, for the TV ("Trinity is choosing…"). Only counts for the round/phase it was set in.
+  setHolder(pid, mode) {
+    const g = this.g; if (!g) return;
+    const p = pid && this.publicPlayers().find(x => x.id === pid);
+    this.g = { ...g, holder: p ? { id: p.id, name: p.name, color: p.color, photo: p.photo, mode: mode === 'pass' ? 'pass' : 'choose', key: `${g.round}:${g.phase}` } : null };
+  }
   setPhoto(pid, jpeg) {
     const p = this.players.get(pid);
     if (!p) throw new Error('Who is this photo for?');
@@ -170,10 +191,10 @@ export class Games {
     this.streak = {};
     this.g = { kind, phase: 'lobby', round: 0, total: opts.rounds || ({ trivia: 10, 'name-that-song': 8, 'would-you-rather': 8, pictionary: 6 })[kind] || 8, opts, startedAt: Date.now(), solo: this.solo() || !!party };
     if (party) this.g = { ...this.g, ...party };
-    if (kind === 'trivia' && this.hotSeat()) {
+    if ((kind === 'trivia' || kind === 'name-that-song') && this.hotSeat()) {
       // everyone gets the same number of turns, in a shuffled order
       const order = shuffle([...this.players.values()].filter(p => p.local).map(p => p.id));
-      const each = Math.max(1, Math.round((opts.rounds || 10) / order.length));
+      const each = Math.max(1, Math.round((opts.rounds || (kind === 'trivia' ? 10 : 8)) / order.length));
       this.g = { ...this.g, hotSeat: true, order, total: Math.min(30, each * order.length) };
     }
     this.app.setTvScene('game', true);
@@ -184,11 +205,18 @@ export class Games {
     if (!g) return;
     // the drawing games use Next to move a gallery or a chain reveal along
     if (DRAW_KINDS.includes(g.kind) && g.phase !== 'lobby' && this.drawAdvance()) return;
+    if (g.hotSeat && g.turn && ['turn', 'question', 'playing'].includes(g.phase)) {
+      // Skipping someone's turn is allowed but never costs them: it is owed back as an extra round at the end.
+      if (g.phase === 'turn' && Date.now() - (g.turnAt || 0) < 2500) return; // a double tap right after the turn began
+      g.makeup = [...(g.makeup || []), g.turn.pid];
+      g.total = Math.min(40, g.total + 1);
+    }
+    if (g.hotSeat && g.phase !== 'lobby') this.seatNewcomers();
     if (g.round >= g.total && g.phase !== 'lobby') return this.final();
     g.round++;
     if (g.kind === 'trivia' && g.hotSeat) this.triviaTurn();
     else if (g.kind === 'trivia') this.triviaQuestion();
-    else if (g.kind === 'name-that-song') this.songRound();
+    else if (g.kind === 'name-that-song') { if (g.hotSeat) this.triviaTurn(); else this.songRound(); } // hot seat: same "you're up" turn as trivia
     else if (g.kind === 'would-you-rather') this.wyrRound();
     else if (g.kind === 'pictionary') this.pictRound();
     else if (PARTY_KINDS.includes(g.kind)) this.partyRound();
@@ -216,19 +244,34 @@ export class Games {
   // ---------- Trivia ----------
   // Solo trivia (hot seat): "Trinity, you're up!" on the TV with her photo; she takes the iPad and taps
   // ready, then the question and her timer start. Only she can answer.
-  triviaTurn() {
+  // Players added after the game started join the end of the order and get the same number of turns as everyone.
+  seatNewcomers() {
     const g = this.g;
-    const live = g.order.filter(id => this.players.has(id));
-    if (!live.length) return this.final();
-    const pid = live[(g.round - 1) % live.length];
+    const fresh = [...this.players.values()].filter(p => p.local && !g.order.includes(p.id)).map(p => p.id);
+    if (!fresh.length) return;
+    const each = Math.max(1, Math.round(g.total / Math.max(1, g.order.length)));
+    Object.assign(g, { order: [...g.order, ...fresh], total: Math.min(40, g.total + each * fresh.length) }); // in place: next() holds this same object
+  }
+  triviaTurn() {
+    this.seatNewcomers();
+    const g = this.g;
+    if (!g.order.some(id => this.players.has(id))) return this.final();
+    let pid;
+    const owed = (g.makeup || []).filter(id => this.players.has(id));
+    if (owed.length && g.total - g.round + 1 <= owed.length) { pid = owed.shift(); g.makeup = owed; } // skipped turns come back at the end
+    else {
+      // a cursor round the fixed order: late joiners were appended, a removed player is passed over, nobody is jumped
+      for (let i = 0; i < g.order.length && !pid; i++) { const id = g.order[(g.cursor || 0) % g.order.length]; g.cursor = (g.cursor || 0) + 1; if (this.players.has(id)) pid = id; }
+    }
     const p = this.players.get(pid), pub = this.publicPlayers().find(x => x.id === pid);
     this.secret = {};
-    this.g = { ...g, phase: 'turn', turn: { pid, name: p.name, color: pub.color, photo: pub.photo, streak: this.streak[pid] || 0 }, q: null, choices: null, answer: null, answered: [], gained: null, picked: null };
+    this.g = { ...g, turnAt: Date.now(), phase: 'turn', turn: { pid, name: p.name, color: pub.color, photo: pub.photo, streak: this.streak[pid] || 0 }, q: null, choices: null, answer: null, answered: [], gained: null, picked: null };
     this.app.sfx('question');
   }
   turnReady(round) {
     const g = this.g;
     if (g?.kind === 'mind-reader') return this.mrReady(round);
+    if (g?.kind === 'name-that-song') { if (g.hotSeat && g.phase === 'turn' && (round === undefined || round === g.round)) this.songRound(); return; }
     if (!g || g.kind !== 'trivia' || g.phase !== 'turn' || (round !== undefined && round !== g.round)) return;
     this.triviaQuestion({ seconds: g.opts.seconds || 20 });
   }
@@ -385,6 +428,17 @@ export class Games {
   }
   songJudge(pid, choice) {
     const g = this.g;
+    if (g?.kind === 'name-that-song' && g.hotSeat && g.phase === 'playing' && g.turn?.pid === pid) {
+      // hot seat: only the person up picks, straight from the four titles. Right = points, wrong = reveal.
+      if (choice === this.secret.answer) {
+        const p = this.players.get(pid);
+        const pts = 1000 + Math.round(Math.max(0, g.endsAt - Date.now()) / 35);
+        if (p) p.score += pts;
+        this.syncPlayers();
+        return this.songReveal(pid, pts);
+      }
+      return this.songReveal(null);
+    }
     if (!g || g.phase !== 'buzzed' || g.buzz?.pid !== pid) return;
     this.app.lights.clearOverlays('flash');
     if (choice === this.secret.answer) {
@@ -419,23 +473,24 @@ export class Games {
 
   // ---------- Would You Rather ----------
   wyrRound() {
-    const list = this.pool('wyr');
-    let i = Math.floor(Math.random() * list.length), guard = 0;
-    while (this.usedOf('wyr').has(i) && guard++ < 200) i = Math.floor(Math.random() * list.length);
-    this.usedOf('wyr').add(i);
+    const it = this.pickFresh(this.pool('wyr'), this.usedOf('wyr'));
     this.secret = { votes: {} };
-    this.g = { ...this.g, phase: 'vote', a: list[i].a, b: list[i].b, votesIn: 0, endsAt: Date.now() + 15000, result: null };
-    this.app.lights.overlay({ kind: 'split', color: '#d6312b', color2: '#1f9a52', value: 0.5, dur: 15 });
-    this.after(15000, () => this.wyrReveal());
+    const pass = this.passing();
+    this.g = { ...this.g, phase: 'vote', a: it.a, b: it.b, votesIn: 0, voted: [], endsAt: pass ? null : Date.now() + 15000, result: null };
+    this.app.lights.overlay({ kind: 'split', color: '#d6312b', color2: '#1f9a52', value: 0.5, dur: pass ? 600 : 15 });
+    this.app.sfx('question');
+    if (!pass) this.after(15000, () => this.wyrReveal());
   }
   vote(pid, side) {
     const g = this.g;
     if (!g || g.kind !== 'would-you-rather' || g.phase !== 'vote' || !this.players.has(pid)) return;
+    const first = !this.secret.votes[pid];
     this.secret.votes[pid] = side === 'b' ? 'b' : 'a';
-    g.votesIn = Object.keys(this.secret.votes).length;
-    this.app.changed();
+    const voted = Object.keys(this.secret.votes);
+    this.g = { ...g, votesIn: voted.length, voted, holder: null };
+    if (first) this.app.sfx('lock');
     const online = this.publicPlayers().filter(p => p.online).length;
-    if (g.votesIn >= online) this.after(500, () => this.wyrReveal());
+    if (voted.length >= online) this.after(900, () => this.wyrReveal());
   }
   wyrReveal() {
     const g = this.g;
@@ -457,9 +512,7 @@ export class Games {
   pictRound() {
     const level = this.g.opts.level || 2;
     const list = this.pool('pictionary').filter(w => w.level <= level);
-    let w, guard = 0;
-    do { w = list[Math.floor(Math.random() * list.length)]; } while (this.usedOf('pict').has(w.word) && guard++ < 200);
-    this.usedOf('pict').add(w.word);
+    const w = this.pickFresh(list, this.usedOf('pict'));
     this.strokes = [];
     this.app.broadcastTo(c => c.role !== 'remote', { type: 'strokes', strokes: [] });
     this.secret = { word: w.word, guessed: new Set() };
@@ -478,7 +531,19 @@ export class Games {
     this.g = { ...g, phase: 'draw', endsAt: Date.now() + secs * 1000, startsAt: Date.now() };
     this.app.broadcastTo(c => c.role === 'remote', { type: 'secret', word: this.secret.word });
     this.app.lights.overlay({ kind: 'dim', value: 0.55, dur: secs });
-    this.after(secs * 1000, () => this.pictReveal());
+    this.after(secs * 1000, () => this.pictTimeUp());
+  }
+  // Time is up but the room may still have shouted the answer: when nobody has been given the point yet and the
+  // iPad is being passed around, keep the round open 25 s so someone can tap who got it (it used to just end).
+  pictTimeUp() {
+    const g = this.g;
+    if (!g || g.kind !== 'pictionary' || g.phase !== 'draw') return;
+    if (!g.correct.length && !g.grace && this.passing()) {
+      this.g = { ...g, grace: Date.now() + 25000 };
+      this.after(25000, () => this.pictReveal());
+      return;
+    }
+    this.pictReveal();
   }
   // someone guessed it out loud: the iPad taps who
   award(pid) {
@@ -495,7 +560,7 @@ export class Games {
     this.g = { ...g, correct: [...g.correct, { name: p.name, team: p.team, pts }] };
     this.app.lights.overlay({ kind: 'burst', color: teamOf(p.team).color, dur: 1.6 });
     this.app.sfx('correct');
-    this.after(1200, () => this.pictReveal());
+    this.after(3500, () => this.pictReveal()); // a few seconds, so a second person who also got it can still be tapped
   }
   stroke(s) {
     if (!this.g || this.g.kind !== 'pictionary' || this.g.phase !== 'draw') return;

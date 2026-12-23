@@ -95,6 +95,10 @@ try {
   check('TV counts as a connected screen', (await state()).tv.clients >= 1);
 
   let st;
+// host buttons: a first tap on End/Skip/Reveal mid-round arms it ("End the game?"), a second tap does it
+const hostTap = async sel => { await sleep(750); await ipad.tap(sel); if (await ipad.eval(`!!document.querySelector('${sel}.armed')`)) await ipad.tap(sel); };
+// pass and play: pick who goes next on the hand-off screen (if they aren't already up), then "I'm …"
+const asPlayer = async id => { if (await ipad.eval(`!!document.querySelector('[data-next="${id}"]')`)) { await ipad.tap(`[data-next="${id}"]`); await sleep(250); } await ipad.tap('#hoGo'); await sleep(300); };
   // ---------- pass-the-iPad play (no phones), all with real taps on the iPad ----------
   await ipad.tap('.tab[data-tab="games"]');
   // everyone for themselves is the default: no team picker
@@ -116,14 +120,14 @@ try {
   // trivia hot seat: one person at a time, on the TV with a hat and a timer
   await ipad.tap('[data-start="trivia"]'); await sleep(400);
   check('game mode: the iPad hides the tree and tabs', await ipad.eval(`document.body.classList.contains('gamemode') && getComputedStyle(document.querySelector('.stage')).display === 'none'`));
-  await ipad.tap('#gNext'); await sleep(600);
+  await hostTap('#gNext'); await sleep(600);
   st = await state();
   check('hot seat: a "you\'re up" turn first, 3 questions each', st.game?.phase === 'turn' && !!st.game.turn?.pid && st.game.total === 9, `${st.game?.phase} ${st.game?.total}`);
   await sleep(800);
   check('TV shows whose turn it is, in a Santa hat', await tv.eval(`!!document.querySelector('.upnext .av .hat')`));
   await tv.shot(path.join(OUT, 'tv-hotseat-turn.png'));
   await ipad.shot(path.join(OUT, 'ipad-hotseat-turn.png'));
-  await ipad.tap('#seatGo'); await sleep(900);
+  await ipad.tap('#hoGo'); await sleep(900);
   st = await state();
   check('"I\'m ready" starts the question and the clock', st.game?.phase === 'question' && st.game.endsAt > Date.now() + 10000);
   check('TV hot seat: face, hat and timer ring', await tv.eval(`!!document.querySelector('.hotseat .av .hat') && !!document.querySelector('#gRing')`));
@@ -136,7 +140,7 @@ try {
   check('hot seat answer reveals after a beat', st.game?.phase === 'reveal' && st.game.picked === 1 && Object.keys(st.game.gained || {}).every(id => id === seat), JSON.stringify(st.game?.gained));
   await sleep(600);
   await tv.shot(path.join(OUT, 'tv-hotseat-reveal.png'));
-  await ipad.tap('#gEnd'); await sleep(500);
+  await hostTap('#gEnd'); await sleep(500);
   check('ending the game brings the tree back', await ipad.eval(`!document.body.classList.contains('gamemode')`));
   await ipad.tap('.tab[data-tab="games"]'); await sleep(200);
 
@@ -177,20 +181,20 @@ try {
     check('Workshop: the game lobby starts after the reveal', await until(async () => { const g = (await state()).game; return g?.kind === 'trivia' && g.opts?.custom?.title; }, 12000));
     st = await state();
     check('Workshop: custom answers never leave the server', !JSON.stringify(st).includes('red nose') && !st.game.opts.custom.items);
-    await ipad.tap('#gNext'); await sleep(500);
-    await ipad.tap('#seatGo'); await sleep(800);
+    await hostTap('#gNext'); await sleep(500);
+    await ipad.tap('#hoGo'); await sleep(800);
     st = await state();
     check('Workshop: the custom game plays a round from the custom questions', st.game.phase === 'question' && /Santa|tree|candy|North Pole|leave out|Christmas/.test(st.game.q) && st.game.choices.length === 4, st.game.q);
     await ipad.tap('[data-ans="0"]'); await sleep(2200);
     check('Workshop: the round reveals', (await state()).game.phase === 'reveal');
-    await ipad.tap('#gEnd'); await sleep(500);
+    await hostTap('#gEnd'); await sleep(500);
     await ipad.tap('.tab[data-tab="games"]'); await sleep(400);
     check('Workshop: it is listed under Made by the elves', await ipad.eval(`document.querySelectorAll('#wsMade [data-wplay]').length === 1 && document.querySelector('#wsMade .t').textContent === 'Trivia about the North Pole Showdown'`));
     await ipad.shot(path.join(OUT, 'ipad-workshop-made.png'));
     await ipad.tap('[data-wplay]'); await sleep(700);
     st = await state();
     check('Workshop: Play replays the saved game with no AI call', st.game?.kind === 'trivia' && st.game.opts.custom.title === 'Trivia about the North Pole Showdown');
-    await ipad.tap('#gEnd'); await sleep(500);
+    await hostTap('#gEnd'); await sleep(500);
     await ipad.tap('.tab[data-tab="games"]'); await sleep(300);
     await ipad.tap('[data-wdel]'); await ipad.tap('[data-wdel]'); await sleep(500);
     check('Workshop: delete asks twice, then removes the game', (await state()).workshop.games.length === 0 && await ipad.eval(`document.querySelectorAll('#wsMade [data-wplay]').length === 0`));
@@ -203,63 +207,63 @@ try {
   check('Games list has the 3 new family games', ['Most Likely To', 'Mind Reader', 'Caption Chaos'].every(n => rows.includes(n)), rows.join(' | '));
   // Most Likely To
   await ipad.tap('[data-start="most-likely"]'); await sleep(300);
-  await ipad.tap('#gNext'); await sleep(700);
+  await hostTap('#gNext'); await sleep(700);
   st = await state();
   check('Most Likely To: a prompt to vote on', st.game?.kind === 'most-likely' && st.game.phase === 'vote' && !!st.game.x.prompt, st.game?.x?.prompt);
   await ipad.shot(path.join(OUT, 'ipad-ml-who.png'));
   await tvLook('tv-ml-vote.png');
-  await ipad.tap(`[data-who="${gma}"]`); await sleep(300);
+  await asPlayer(gma); await sleep(300);
   await ipad.shot(path.join(OUT, 'ipad-ml-vote.png'));
   check('Most Likely To: picker shows everyone, ballot is private', await ipad.eval(`document.querySelectorAll('[data-vote]').length === 3`));
   await ipad.tap(`[data-vote="${dad}"]`); await sleep(500);
   st = await state();
   check('Most Likely To: first vote counted, nobody told who it was for', st.game.x.voted.length === 1 && !JSON.stringify(st.game).includes(`"${gma}":"`));
   check('TV ticks off who has voted', await tv.eval(`document.querySelectorAll('.ml .ml-p .chk').length === 1`));
-  await ipad.tap(`[data-who="${dad}"]`); await ipad.tap(`[data-vote="${dad}"]`); await sleep(300);
-  await ipad.tap(`[data-who="${lily}"]`); await ipad.tap(`[data-vote="${gma}"]`); await sleep(2200);
+  await asPlayer(dad); await ipad.tap(`[data-vote="${dad}"]`); await sleep(300);
+  await asPlayer(lily); await ipad.tap(`[data-vote="${gma}"]`); await sleep(2200);
   st = await state();
   check('Most Likely To: reveal crowns the crowd pick and scores it', st.game.phase === 'reveal' && st.game.x.winners[0] === dad && st.players.find(p => p.id === dad).score === 250 && st.players.find(p => p.id === gma).score === 100, JSON.stringify(st.game.x.winners));
   await sleep(1200);
   check('TV reveal: voters stacked on the winner, in a Santa hat', await tv.eval(`!!document.querySelector('.ml.reveal .ml-p.win .av .hat') && document.querySelectorAll('.ml.reveal .ml-p.win .stack .av').length === 2`));
   await tvLook('tv-ml-reveal.png');
   await ipad.shot(path.join(OUT, 'ipad-ml-reveal.png'));
-  await ipad.tap('#gEnd'); await sleep(400);
+  await hostTap('#gEnd'); await sleep(400);
   // Mind Reader
   await ipad.tap('[data-start="mind-reader"]'); await sleep(300);
-  await ipad.tap('#gNext'); await sleep(700);
+  await hostTap('#gNext'); await sleep(700);
   st = await state();
   const spot = st.game.x.spot.id, guessers = [gma, dad, lily].filter(id => id !== spot);
   check('Mind Reader: the spotlight person is called up first, choices hidden', st.game.phase === 'turn' && st.game.total === 6 && st.game.x.a === null);
   await tvLook('tv-mr-turn.png');
   await ipad.shot(path.join(OUT, 'ipad-mr-turn.png'));
-  await ipad.tap('#seatGo'); await sleep(500);
+  await ipad.tap('#hoGo'); await sleep(500);
   await ipad.shot(path.join(OUT, 'ipad-mr-pick.png'));
   await tvLook('tv-mr-pick.png');
   await ipad.tap('[data-side="a"]'); await sleep(500);
   st = await state();
   check('Mind Reader: the pick is locked in and stays secret', st.game.phase === 'guess' && st.game.x.pick === undefined && !JSON.stringify(st.game).includes('"pick":"a"'));
-  await ipad.tap(`[data-who="${guessers[0]}"]`); await sleep(300);
+  await asPlayer(guessers[0]); await sleep(300);
   await ipad.shot(path.join(OUT, 'ipad-mr-guess.png'));
   await ipad.tap('[data-gs="a"]'); await sleep(300);
   await tvLook('tv-mr-guess.png');
-  await ipad.tap(`[data-who="${guessers[1]}"]`); await ipad.tap('[data-gs="b"]'); await sleep(2200);
+  await asPlayer(guessers[1]); await ipad.tap('[data-gs="b"]'); await sleep(2200);
   st = await state();
   check('Mind Reader: the right guess scores, the wrong one does not', st.game.phase === 'reveal' && st.game.x.pick === 'a' && st.players.find(p => p.id === guessers[0]).score === 300 && st.players.find(p => p.id === guessers[1]).score === 0 && st.players.find(p => p.id === spot).score === 100, JSON.stringify(st.game.x.gained));
   await sleep(900);
   check('TV reveal: the chosen option is lit, guesser faces under their choice', await tv.eval(`!!document.querySelector('.mr-card.chosen') && document.querySelectorAll('.mr-card .guessers .av').length === 2`));
   await tvLook('tv-mr-reveal.png');
   await ipad.shot(path.join(OUT, 'ipad-mr-reveal.png'));
-  await ipad.tap('#gEnd'); await sleep(400);
+  await hostTap('#gEnd'); await sleep(400);
   // Caption Chaos
   await ipad.tap('[data-start="caption-chaos"]'); await sleep(300);
-  await ipad.tap('#gNext'); await sleep(700);
+  await hostTap('#gNext'); await sleep(700);
   st = await state();
   check('Caption Chaos: a scene to caption, no elf without a key', st.game.phase === 'write' && !!st.game.x.scene && st.game.x.elf === false);
   await ipad.shot(path.join(OUT, 'ipad-cc-who.png'));
   await tvLook('tv-cc-write.png');
   const caps = { [gma]: 'Honestly I just wanted one more cookie before the whole chimney thing got weird', [dad]: 'Not the face, not the face', [lily]: 'I regret everything' };
   for (const id of [gma, dad, lily]) {
-    await ipad.tap(`[data-who="${id}"]`); await sleep(200);
+    await asPlayer(id); await sleep(200);
     await ipad.tap('#capText'); await ipad.type(caps[id]);
     if (id === gma) await ipad.shot(path.join(OUT, 'ipad-cc-write.png'));
     await ipad.tap('#capGo'); await sleep(300);
@@ -268,11 +272,11 @@ try {
   st = await state();
   check('Caption Chaos: all captions in, anonymous vote starts', st.game.phase === 'vote' && st.game.x.entries.length === 3 && !JSON.stringify(st.game.x.entries).includes('author'));
   await tvLook('tv-cc-vote.png');
-  await ipad.tap(`[data-who="${gma}"]`); await sleep(300);
+  await asPlayer(gma); await sleep(300);
   check('Caption Chaos: you never see your own caption in the vote', await ipad.eval(`document.querySelectorAll('[data-cap]').length === 2 && ![...document.querySelectorAll('[data-cap]')].some(b => b.textContent.includes('one more cookie'))`));
   await ipad.shot(path.join(OUT, 'ipad-cc-vote.png'));
   await ipad.tap('[data-cap]'); await sleep(300);
-  for (const id of [dad, lily]) { await ipad.tap(`[data-who="${id}"]`); await ipad.tap('[data-cap]'); await sleep(300); }
+  for (const id of [dad, lily]) { await asPlayer(id); await ipad.tap('[data-cap]'); await sleep(300); }
   await sleep(2400);
   st = await state();
   check('Caption Chaos: reveal names the authors and pays the votes', st.game.phase === 'reveal' && st.game.x.entries.every(e => e.author && e.voters) && Object.values(st.game.x.gained).every(v => v >= 200) && st.game.x.winners.length >= 1, JSON.stringify(st.game.x.gained));
@@ -280,7 +284,7 @@ try {
   check('TV reveal: winning caption is large with its author', await tv.eval(`!!document.querySelector('.cc.reveal .cc-entry.win') && document.querySelectorAll('.cc.reveal .cc-entry').length === 3`));
   await tvLook('tv-cc-reveal.png');
   await ipad.shot(path.join(OUT, 'ipad-cc-reveal.png'));
-  await ipad.tap('#gEnd'); await sleep(400);
+  await hostTap('#gEnd'); await sleep(400);
   // a full short game ends on the podium
   await act('game.start', { kind: 'most-likely', rounds: 1 }); await act('game.next'); await sleep(300);
   for (const id of [gma, dad, lily]) await act('game.ballot', { pid: id, target: lily });
@@ -311,7 +315,7 @@ try {
   // --- 1. Ornament Workshop ---
   await ipad.tap('[data-start="ornaments"]'); await sleep(300);
   await ipad.shot(path.join(OUT, 'ipad-ornament-lobby.png'));
-  await ipad.tap('#gNext'); await sleep(700);
+  await hostTap('#gNext'); await sleep(700);
   st = await state();
   check('Ornament Workshop opens (no rounds, no scores)', st.game?.kind === 'ornaments' && st.game.phase === 'workshop' && st.ornaments.length === 0);
   await ipad.shot(path.join(OUT, 'ipad-ornament-who.png'));
@@ -363,7 +367,7 @@ try {
   st = await state();
   check('second ornament gets its own spot', st.ornaments.length === 2 && st.ornaments[0].slot !== st.ornaments[1].slot);
   // the keepsake: end the game and look at both trees
-  await ipad.tap('#gEnd'); await sleep(1800);
+  await hostTap('#gEnd'); await sleep(1800);
   check('ending the workshop brings the tree back', await ipad.eval(`!document.body.classList.contains('gamemode')`));
   await ipad.tap('.tab[data-tab="lights"]'); await sleep(900);
   check('iPad tree has both ornaments', await ipad.eval(`window.__np.tree.orn.length === 2`) && await imgsLoaded(ipad, 'window.__np.tree'));
@@ -390,7 +394,7 @@ try {
 
   // --- 2. Portrait Studio ---
   await ipad.tap('[data-start="portraits"]'); await sleep(300);
-  await ipad.tap('#gNext'); await sleep(700);
+  await hostTap('#gNext'); await sleep(700);
   st = await state();
   check('Portrait Studio: drawing phase, nothing about who draws whom in public state', st.game.phase === 'draw' && !/assign|subject/.test(JSON.stringify(st.game)));
   await ipad.shot(path.join(OUT, 'ipad-portrait-who.png'));
@@ -432,9 +436,9 @@ try {
   check('TV gallery: the critic review appears on the placard (written pool, no AI key)', critic.includes(review.replace(/^“|”$/g, '')), review);
   await tv.shot(path.join(OUT, 'tv-portrait-gallery-review.png'));
   await ipad.shot(path.join(OUT, 'ipad-portrait-gallery.png'));
-  await ipad.tap('#gNext'); await sleep(900);
-  await ipad.tap('#gNext'); await sleep(900);
-  await ipad.tap('#gNext'); await sleep(1200);
+  await hostTap('#gNext'); await sleep(900);
+  await hostTap('#gNext'); await sleep(900);
+  await hostTap('#gNext'); await sleep(1200);
   st = await state();
   check('Next walks the gallery, then voting opens', st.game.phase === 'vote', st.game.phase);
   await tvLook('tv-portrait-vote.png');
@@ -454,15 +458,15 @@ try {
   check('TV reveal: ribbons on the winning frames', await tv.eval(`document.querySelectorAll('.wall-i .ribbon').length >= 2`));
   await tvLook('tv-portrait-reveal.png');
   await ipad.shot(path.join(OUT, 'ipad-portrait-reveal.png'));
-  await ipad.tap('#gNext'); await sleep(1500);
+  await hostTap('#gNext'); await sleep(1500);
   st = await state();
   check('Portrait Studio ends on the podium', st.game.phase === 'final' && await tv.eval(`document.querySelectorAll('.podium .av').length === 3`));
-  await ipad.tap('#gEnd'); await sleep(400);
+  await hostTap('#gEnd'); await sleep(400);
 
   // --- 3. Sketch Telephone ---
   await ipad.tap('.tab[data-tab="games"]').catch(() => { });
   await ipad.tap('[data-start="telephone"]'); await sleep(300);
-  await ipad.tap('#gNext'); await sleep(700);
+  await hostTap('#gNext'); await sleep(700);
   st = await state();
   check('Sketch Telephone: 3 players, 3 steps, step 1 is drawing', st.game.phase === 'step' && st.game.total === 3 && st.game.x.kind === 'draw' && !/prompt|\/api\/drawing/.test(JSON.stringify(st.game)));
   await ipad.shot(path.join(OUT, 'ipad-tp-who.png'));
@@ -519,26 +523,26 @@ try {
   await sleep(900);
   await tvLook('tv-tp-verdict.png');
   await ipad.shot(path.join(OUT, 'ipad-tp-verdict.png'));
-  await ipad.tap('#gNext'); await sleep(1500);
+  await hostTap('#gNext'); await sleep(1500);
   check('Sketch Telephone ends on the podium', (await state()).game.phase === 'final' && await tv.eval(`document.querySelectorAll('.podium .av').length === 3`));
-  await ipad.tap('#gEnd'); await sleep(400);
+  await hostTap('#gEnd'); await sleep(400);
   await act('game.photo', { pid: gma, photo: jpeg }).catch(() => { });
   await ipad.tap('.tab[data-tab="games"]').catch(() => { });
 
   // team play still works: 2 teams, pass the iPad for one shared question
   await ipad.tap('[data-teams="2"]'); await sleep(400);
   await ipad.tap('[data-start="trivia"]'); await sleep(300);
-  await ipad.tap('#gNext'); await sleep(500);
+  await hostTap('#gNext'); await sleep(500);
   await ipad.shot(path.join(OUT, 'ipad-trivia-turn.png'));
   await tv.shot(path.join(OUT, 'tv-trivia-turn.png'));
   for (let i = 0; i < 3; i++) { await ipad.tap(`[data-ans="${i % 4}"]`); await sleep(450); }
   await sleep(900);
   st = await state();
   check('pass-the-iPad trivia: 3 turns then reveal', st.game?.phase === 'reveal', st.game?.phase);
-  await ipad.tap('#gEnd'); await sleep(300);
+  await hostTap('#gEnd'); await sleep(300);
   // name that song: slap your name
   await ipad.tap('[data-start="name-that-song"]'); await sleep(300);
-  await ipad.tap('#gNext'); await sleep(700);
+  await hostTap('#gNext'); await sleep(700);
   await ipad.shot(path.join(OUT, 'ipad-buzzers.png'));
   const lilyId = (await state()).players.find(p => p.name === 'Lily').id;
   await ipad.tap(`[data-buzz="${lilyId}"]`); await sleep(400);
@@ -548,18 +552,18 @@ try {
   await ipad.tap('[data-pick="0"]'); await sleep(400);
   st = await state();
   check('buzzed player picks on the iPad', ['reveal', 'playing'].includes(st.game?.phase), st.game?.phase);
-  await ipad.tap('#gEnd'); await sleep(300);
+  await hostTap('#gEnd'); await sleep(300);
   // would you rather: A/B per person
   await ipad.tap('[data-start="would-you-rather"]'); await sleep(300);
-  await ipad.tap('#gNext'); await sleep(500);
-  for (const [i, side] of [[0, 'a'], [1, 'b'], [2, 'a']]) { const id = (await state()).players.filter(p => p.local)[i].id; await ipad.tap(`[data-vote="${side}"][data-vp="${id}"]`); await sleep(250); }
+  await hostTap('#gNext'); await sleep(500);
+  for (const [i, side] of [[0, 'a'], [1, 'b'], [2, 'a']]) { const id = (await state()).players.filter(p => p.local)[i].id; await asPlayer(id); await ipad.tap(`.duel-opt.${side}`); await sleep(400); }
   await sleep(900);
   st = await state();
   check('iPad votes reveal the split', st.game?.phase === 'reveal' && st.game.result.a.length === 2, JSON.stringify(st.game?.result));
-  await ipad.tap('#gEnd'); await sleep(300);
+  await hostTap('#gEnd'); await sleep(300);
   // pictionary: pass, show word, draw, award the guesser
   await ipad.tap('[data-start="pictionary"]'); await sleep(300);
-  await ipad.tap('#gNext'); await sleep(500);
+  await hostTap('#gNext'); await sleep(500);
   st = await state();
   check('pictionary passes the iPad to a drawer first', st.game?.phase === 'pass' && !!st.game.drawer, st.game?.drawer?.name);
   await tv.shot(path.join(OUT, 'tv-pict-pass.png'));
@@ -571,7 +575,7 @@ try {
   await ipad.tap(`[data-award="${guesser.id}"]`); await sleep(1600);
   st = await state();
   check('tapping who guessed scores and reveals', st.game?.phase === 'reveal' && st.players.find(p => p.id === guesser.id).score > 0);
-  await ipad.tap('#gEnd'); await sleep(300);
+  await hostTap('#gEnd'); await sleep(300);
   for (const p of (await state()).players.filter(p => p.local)) await act('game.kick', { id: p.id });
 
   // ---------- trivia with three phones + one real phone page ----------
@@ -593,7 +597,7 @@ try {
   check('phone page joins with name + team', st.players.some(p => p.name === 'Aunt Jo' && p.team === 'green'), `${st.players.length} players`);
   await sleep(400);
   await tv.shot(path.join(OUT, 'tv-lobby.png'));
-  await ipad.tap('#gNext');
+  await hostTap('#gNext');
   await sleep(800);
   st = await state();
   check('trivia question is live', st.game?.phase === 'question' && st.game.choices.length === 4);
@@ -635,7 +639,7 @@ try {
   // ---------- pictionary: strokes from the iPad pad reach the TV ----------
   await ipad.tap('.tab[data-tab="games"]');
   await act('game.start', { kind: 'pictionary' }); await sleep(300);
-  await ipad.tap('#gNext'); await sleep(600);
+  await hostTap('#gNext'); await sleep(600);
   await ipad.tap('#showWord'); await sleep(800);
   const pad = await ipad.eval(`(() => { const r = document.querySelector('#drawpad').getBoundingClientRect(); return {x:r.left, y:r.top, w:r.width, h:r.height}; })()`);
   await ipad.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pad.x + pad.w * 0.3, y: pad.y + pad.h * 0.5, button: 'left', clickCount: 1, pointerType: 'pen', force: 0.6 });
